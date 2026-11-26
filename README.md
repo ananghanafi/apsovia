@@ -1,0 +1,97 @@
+# APSOVIA — Cyber Security System (Django + PostgreSQL)
+
+Rebuild of the APSOVIA SOC console with Django templates and PostgreSQL. The UI is copied
+1:1 from the reference artifact (see [docs/DESIGN_SPEC.md](docs/DESIGN_SPEC.md)).
+
+## Stack
+- Python 3.12+ · Django 5.2 · PostgreSQL (psycopg 3)
+- Django Template Language, HTML5, the reference's own CSS (verbatim), vanilla JS
+- Charts rendered server-side as SVG (exact port of the reference chart functions)
+
+## Run
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+cp .env.example .env                  # isi kredensial PostgreSQL & secret key
+createdb apsovia
+.venv/bin/python manage.py migrate
+.venv/bin/python manage.py seed_demo  # reference dataset + 7 days history, processed by the engine
+.venv/bin/python manage.py runserver
+```
+Open http://127.0.0.1:8000/. Tests: `.venv/bin/python manage.py test soc`.
+
+Konfigurasi dibaca dari file `.env` (lihat `.env.example`): `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_HOST`, `POSTGRES_PORT`,
+`DJANGO_SECRET_KEY`, `DJANGO_DEBUG` (`0` in production), `DJANGO_ALLOWED_HOSTS`, `TIME_ZONE`.
+
+## How it works
+| Piece | Where |
+|---|---|
+| Data model (events, alerts, incidents, tasks, timeline, response actions, blocklist, IAM, firewall, DLP, vulns, risks…) | `soc/models.py` |
+| Static catalogs (10 attack methods, MITRE/OWASP/ISO/NIST/CIS mappings, SLA, playbook) | `soc/catalog.py` |
+| Detection engine: 10 windowed rules → alerts (dedup + severity upgrade) → auto incidents → response actions → verification | `soc/services/engine.py` |
+| Pages (22) + JSON actions (`/api/act/`) + real-time tick (`/api/tick/`) | `soc/views.py` |
+| Templates: base + reusable components + pages | `soc/templates/soc/` |
+| Front-end controller (actions, filters, live refresh, notifications, toasts, SLA timers, theme) | `soc/static/soc/js/app.js` |
+
+The **Live** toggle in the header drives `/api/tick/` every 1.5 s: background noise events and
+random staged attacks are written to PostgreSQL, and the engine evaluates the rules, escalates
+alerts, opens incidents, auto-executes low-risk responses after 8 s and verifies them after 25 s.
+With Live off, the engine still processes pending events and SLA timers, but no new traffic is generated.
+
+For production, run behind gunicorn/uvicorn with `DJANGO_DEBUG=0`, `collectstatic`, and
+add authentication (the reference has none, so this build keeps the single "Analyst" persona).
+
+## Sign-in
+
+Every page requires a signed-in user (`soc.auth.LoginRequiredMiddleware`); `/login/` is the only public page.
+Create an account with `python manage.py createsuperuser`.
+After `LOGIN_MAX_ATTEMPTS` failed tries (default 5) a username is locked for `LOGIN_LOCK_MINUTES` (default 15).
+Counters live in Django's cache, so use a shared cache (Redis/Memcached) when running more than one process.
+
+## Roles and access control
+
+Each account has a SOC role (`soc.models.Profile`) and an optional **SOC Lead** flag.
+Access follows the matrix in `soc/catalog.py` (`PERM`, the same table shown on the IAM page), enforced by `soc/rbac.py`:
+
+- Pages need read access to their resource. Without it the page returns 403, and the page is hidden from the sidebar.
+- Actions on `/api/act/` need write access (RW) and return 403 otherwise. The buttons for them are disabled in the UI.
+- Approving or rejecting response actions and changing the response policy also need the SOC Lead flag.
+- A superuser without a profile counts as Admin + SOC Lead. Any other account without a profile counts as Viewer.
+
+```
+python manage.py soc_accounts list
+python manage.py soc_accounts set <username> --role Analyst [--lead|--no-lead] [--password]
+python manage.py soc_accounts demo     # one account per role, prints new passwords
+```
+
+## Before connecting real log sources
+
+The header **Live** toggle runs a demo traffic simulator: `engine.tick(live=True)` creates fake events and random attacks every second.
+Disable or remove it before ingesting real data, so simulated alerts never mix with real ones.
+Do the same for the `seed_demo` data.
+
+## MFA and account administration (IAM & MFA)
+
+- **Sign-in MFA.** TOTP (RFC 6238) works with any authenticator app and is implemented with the standard library (`soc/mfa.py`). It has replay protection, plus 8 one-time backup codes stored as SHA-256 hashes. After a correct password, users with MFA enter the 6-digit code at `/login/verify/`. Failed codes count toward the same lockout as failed passwords.
+- **Enforcement.** The Zero Trust policies "MFA required for all users" and "MFA required for Admin" on the IAM page are enforced. An account that needs MFA but has none can only open **My Account** (`/account/`) until it is set up.
+- **My Account.** Users set up or turn off MFA, create new backup codes, change their password (this signs out their other sessions), and see or end their own sessions.
+- **IAM page (Admin).** Admins create accounts (a temporary password is shown once), change role and SOC Lead, suspend or activate accounts, reset passwords and MFA, and see or end any signed-in session. Suspending an account or resetting its password signs it out immediately. Guards stop you from removing your own Admin role and from removing the last active Admin.
+- **Not yet real.** The "Organization Directory" table and the Access Decision Test remain simulated until a directory (AD, Entra ID or LDAP) is integrated.
+- **Forgot password** (`/login/forgot/`). An account with MFA resets its own password with an authenticator or backup code. Any other request goes to the Admins, who see it under "Password reset requests" on the IAM page. The page never reveals whether a username exists.
+- **QR code** for MFA setup, made with `segno`. Admins can **delete** accounts on the IAM page, after a confirmation prompt. You cannot delete yourself or the last active Admin.
+
+## Backups
+
+```
+scripts/backup_db.sh                 # back up now (to ~/APSOVIA-backups, 14 days kept)
+scripts/restore_db.sh                # list backups
+scripts/restore_db.sh <file.dump>    # restore (replaces all data, asks first)
+```
+
+To back up daily at 02:00 (the backup runs on wake if the Mac was asleep):
+
+```
+cp scripts/com.apsovia.backup.plist ~/Library/LaunchAgents/
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.apsovia.backup.plist
+```
+
+Backups contain password hashes and MFA secrets. Keep `~/APSOVIA-backups` private. It is outside the project and is never committed.

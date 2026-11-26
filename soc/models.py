@@ -1,0 +1,410 @@
+"""APSOVIA SOC data model (PostgreSQL).
+
+Every mutable piece of state that the reference artifact kept in JS memory
+lives here. Static reference catalogs (attack methods, standards text,
+compliance baselines) live in ``soc.catalog``.
+"""
+from django.db import models
+from django.utils import timezone
+
+SEVERITIES = ["Critical", "High", "Medium", "Low"]
+SEV_RANK = {"Low": 0, "Medium": 1, "High": 2, "Critical": 3}
+
+
+class Setting(models.Model):
+    key = models.CharField(max_length=64, primary_key=True)
+    value = models.JSONField(default=dict)
+
+    @classmethod
+    def get(cls, key, default=None):
+        o = cls.objects.filter(key=key).first()
+        return o.value if o else default
+
+    @classmethod
+    def put(cls, key, value):
+        cls.objects.update_or_create(key=key, defaults={"value": value})
+
+
+class Counter(models.Model):
+    """Monotonic sequences (ALR-, INC-, RSP-, EV-) and engine statistics."""
+    name = models.CharField(max_length=32, primary_key=True)
+    value = models.BigIntegerField(default=0)
+
+    @classmethod
+    def next(cls, name, start=0):
+        from django.db.models import F
+        obj, _ = cls.objects.get_or_create(name=name, defaults={"value": start})
+        cls.objects.filter(name=name).update(value=F("value") + 1)
+        obj.refresh_from_db()
+        return obj.value
+
+    @classmethod
+    def add(cls, name, n=1):
+        from django.db.models import F
+        cls.objects.get_or_create(name=name)
+        cls.objects.filter(name=name).update(value=F("value") + n)
+
+    @classmethod
+    def val(cls, name):
+        o = cls.objects.filter(name=name).first()
+        return o.value if o else 0
+
+
+class SecurityEvent(models.Model):
+    code = models.CharField(max_length=16, unique=True)
+    t = models.DateTimeField(db_index=True)
+    ev = models.CharField(max_length=32, db_index=True)
+    src = models.CharField(max_length=32)
+    sev = models.CharField(max_length=8)  # info / low / med / high
+    ip = models.CharField(max_length=64, blank=True, db_index=True)
+    user = models.CharField(max_length=64, blank=True)
+    host = models.CharField(max_length=64, blank=True)
+    cc = models.CharField(max_length=4, default="ID")
+    port = models.IntegerField(default=0)
+    n = models.IntegerField(default=1)
+    x = models.IntegerField(default=0)
+    fl = models.JSONField(default=dict, blank=True)
+    blocked = models.BooleanField(default=False)
+    msg = models.TextField()
+
+    class Meta:
+        ordering = ["-t", "-id"]
+
+
+class DetectionRule(models.Model):
+    idx = models.PositiveSmallIntegerField(primary_key=True)  # index in catalog.ATK
+    enabled = models.BooleanField(default=True)
+    hits = models.IntegerField(default=0)
+    last = models.DateTimeField(null=True, blank=True)
+
+
+class Incident(models.Model):
+    code = models.CharField(max_length=16, unique=True)
+    title = models.CharField(max_length=200)
+    sev = models.CharField(max_length=10)
+    stage = models.PositiveSmallIntegerField(default=0)  # catalog.IST index
+    owner = models.CharField(max_length=64, default="Unassigned")
+    created = models.DateTimeField(default=timezone.now)
+    ack = models.DateTimeField(null=True, blank=True)
+    closed = models.DateTimeField(null=True, blank=True)
+    assets = models.JSONField(default=list)
+    iocs = models.JSONField(default=list)       # [{"t": "IP", "v": "1.2.3.4"}]
+    tech = models.JSONField(default=list)
+    impact = models.JSONField(default=dict)     # {"u":..,"s":..,"d":..}
+    b_resp = models.BooleanField(default=False)
+    b_res = models.BooleanField(default=False)
+    auto = models.BooleanField(default=False)
+    pir = models.JSONField(null=True, blank=True)
+    updated = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created"]
+
+    def __str__(self):
+        return self.code
+
+
+class Alert(models.Model):
+    STATUSES = ["New", "Investigation", "Containment", "Resolved"]
+    code = models.CharField(max_length=16, unique=True)
+    t = models.DateTimeField(db_index=True)
+    title = models.CharField(max_length=200)
+    severity = models.CharField(max_length=10, db_index=True)
+    tactic = models.CharField(max_length=64)
+    technique = models.CharField(max_length=128)
+    owasp = models.CharField(max_length=128)
+    iso = models.CharField(max_length=128)
+    nist = models.CharField(max_length=128)
+    cis = models.CharField(max_length=128)
+    response = models.CharField(max_length=255)
+    asset = models.CharField(max_length=64)
+    ip = models.CharField(max_length=64)
+    user = models.CharField(max_length=64, blank=True)
+    host = models.CharField(max_length=64, blank=True)
+    entity = models.CharField(max_length=128, blank=True)
+    status = models.CharField(max_length=16, default="New", db_index=True)
+    rule = models.CharField(max_length=16, blank=True)
+    method = models.SmallIntegerField(null=True, blank=True)
+    crit = models.TextField(blank=True)
+    ev_ids = models.JSONField(default=list)
+    evn = models.IntegerField(default=0)
+    t_event = models.DateTimeField(null=True, blank=True)  # first evidence (MTTD)
+    hist = models.JSONField(default=list)
+    incident = models.ForeignKey(Incident, null=True, blank=True, on_delete=models.SET_NULL, related_name="alerts")
+    read = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ["-t", "-id"]
+
+
+class IncidentTask(models.Model):
+    incident = models.ForeignKey(Incident, on_delete=models.CASCADE, related_name="tasks")
+    order = models.PositiveSmallIntegerField()
+    phase = models.PositiveSmallIntegerField()
+    name = models.CharField(max_length=128)
+    done = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ["order"]
+
+
+class TimelineEntry(models.Model):
+    incident = models.ForeignKey(Incident, on_delete=models.CASCADE, related_name="timeline")
+    t = models.DateTimeField(default=timezone.now)
+    ty = models.CharField(max_length=8)  # sys alert act note sla comms phase
+    by = models.CharField(max_length=64, default="System")
+    tx = models.TextField()
+
+    class Meta:
+        ordering = ["-t", "-id"]
+
+
+class ResponseAction(models.Model):
+    code = models.CharField(max_length=16, unique=True)
+    alert = models.ForeignKey(Alert, on_delete=models.CASCADE, related_name="actions")
+    method = models.SmallIntegerField()
+    key = models.CharField(max_length=16)
+    title = models.CharField(max_length=200)
+    target = models.CharField(max_length=128)
+    risk = models.CharField(max_length=10)
+    needs_approval = models.BooleanField(default=False)
+    status = models.CharField(max_length=24)
+    t = models.DateTimeField(default=timezone.now)
+    incident = models.ForeignKey(Incident, null=True, blank=True, on_delete=models.SET_NULL, related_name="actions")
+    executed_at = models.DateTimeField(null=True, blank=True)
+    executed_by = models.CharField(max_length=64, blank=True)
+    auto_at = models.DateTimeField(null=True, blank=True)
+    verify = models.JSONField(null=True, blank=True)  # {"ok":bool,"late":n,"bl":n}
+
+    class Meta:
+        ordering = ["-t", "-id"]
+
+
+class BlockedIP(models.Model):
+    ip = models.CharField(max_length=64, unique=True)
+    reason = models.CharField(max_length=128)
+    t = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["-t", "-id"]
+
+
+class AuditLog(models.Model):
+    t = models.DateTimeField(default=timezone.now)
+    action = models.TextField()
+
+    class Meta:
+        ordering = ["-t", "-id"]
+
+
+class IOCFeed(models.Model):
+    indicator = models.CharField(max_length=255, unique=True)
+    type = models.CharField(max_length=16)
+    category = models.CharField(max_length=64)
+    confidence = models.PositiveSmallIntegerField()
+
+
+class Vulnerability(models.Model):
+    STATUS = ["Open", "Patching", "Patched"]
+    cve = models.CharField(max_length=32, unique=True)
+    component = models.CharField(max_length=128)
+    cvss = models.FloatField()
+    asset = models.CharField(max_length=64)
+    kev = models.BooleanField(default=False)
+    status = models.PositiveSmallIntegerField(default=0)
+    found_at = models.DateTimeField(default=timezone.now)
+    patched_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-cvss", "cve"]
+
+
+class ScanRun(models.Model):
+    t = models.DateTimeField(default=timezone.now)
+    found = models.IntegerField(default=0)
+    duration = models.CharField(max_length=16)
+
+    class Meta:
+        ordering = ["-t"]
+
+
+class Risk(models.Model):
+    code = models.CharField(max_length=8, unique=True)
+    title = models.CharField(max_length=200)
+    likelihood = models.PositiveSmallIntegerField()
+    impact = models.PositiveSmallIntegerField()
+    treatment = models.CharField(max_length=16)
+    control = models.CharField(max_length=128)
+    owner = models.CharField(max_length=64)
+    progress = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        ordering = ["code"]
+
+    @property
+    def score(self):
+        return self.likelihood * self.impact
+
+
+class SocUser(models.Model):
+    uid = models.CharField(max_length=8, unique=True)
+    name = models.CharField(max_length=64)
+    role = models.CharField(max_length=16)
+    mfa = models.CharField(max_length=32)
+    last_login = models.DateTimeField(default=timezone.now)
+    excess = models.JSONField(default=list)
+    status = models.CharField(max_length=16, default="Active")
+
+    class Meta:
+        ordering = ["uid"]
+
+    @property
+    def is_service(self):
+        return "N/A" in self.mfa
+
+
+class UserSession(models.Model):
+    code = models.CharField(max_length=8, unique=True)
+    user = models.ForeignKey(SocUser, on_delete=models.CASCADE, related_name="sessions")
+    ip = models.CharField(max_length=64)
+    device = models.CharField(max_length=64)
+    loc = models.CharField(max_length=4)
+    risk = models.CharField(max_length=10)
+    started = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["code"]
+
+
+class FirewallRule(models.Model):
+    order = models.IntegerField(default=0)
+    name = models.CharField(max_length=128)
+    src = models.CharField(max_length=64)
+    dst = models.CharField(max_length=64)
+    port = models.CharField(max_length=32)
+    action = models.CharField(max_length=8)
+    hits = models.IntegerField(default=0)
+    enabled = models.BooleanField(default=True)
+    is_default = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ["order", "id"]
+
+
+class IpsSignature(models.Model):
+    name = models.CharField(max_length=128)
+    cat = models.CharField(max_length=16)
+    sev = models.CharField(max_length=10)
+    action = models.CharField(max_length=8)
+    hits = models.IntegerField(default=0)
+
+    class Meta:
+        ordering = ["id"]
+
+
+class Host(models.Model):
+    name = models.CharField(max_length=64, unique=True)
+    isolated = models.BooleanField(default=False)
+
+
+class EncryptedAsset(models.Model):
+    name = models.CharField(max_length=128)
+    rest = models.CharField(max_length=64)
+    transit = models.CharField(max_length=32)
+    key = models.CharField(max_length=32)
+    rotated_at = models.DateTimeField()
+
+    class Meta:
+        ordering = ["id"]
+
+    @property
+    def age(self):
+        return (timezone.now() - self.rotated_at).days
+
+
+class DlpPolicy(models.Model):
+    pid = models.CharField(max_length=8, unique=True)
+    name = models.CharField(max_length=128)
+    channels = models.JSONField(default=list)
+    action = models.CharField(max_length=8)
+    enabled = models.BooleanField(default=True)
+    hits = models.IntegerField(default=0)
+
+    class Meta:
+        ordering = ["id"]
+
+
+class DlpIncident(models.Model):
+    t = models.DateTimeField(default=timezone.now)
+    user = models.CharField(max_length=64)
+    channel = models.CharField(max_length=16)
+    policy = models.CharField(max_length=200)
+    file = models.CharField(max_length=128)
+    action = models.CharField(max_length=8)
+
+    class Meta:
+        ordering = ["-t"]
+
+
+class LogSource(models.Model):
+    name = models.CharField(max_length=64)
+    connected = models.BooleanField(default=True)
+    eps = models.IntegerField(default=0)
+    parsed = models.IntegerField(default=0)
+
+    class Meta:
+        ordering = ["id"]
+
+
+class PlaybookCheck(models.Model):
+    key = models.CharField(max_length=8, primary_key=True)
+    checked = models.BooleanField(default=False)
+
+
+class Profile(models.Model):
+    """SOC role attached to a sign-in account. Permissions come from catalog.PERM."""
+    ROLES = [(r, r) for r in ("Admin", "Analyst", "Engineer", "Viewer", "Vendor")]
+    user = models.OneToOneField("auth.User", on_delete=models.CASCADE, related_name="soc")
+    role = models.CharField(max_length=16, choices=ROLES, default="Viewer")
+    soc_lead = models.BooleanField(default=False, help_text="May approve/reject response actions and change response policy")
+    mfa_enabled = models.BooleanField(default=False)
+    mfa_secret = models.CharField(max_length=64, blank=True)
+    mfa_last_step = models.BigIntegerField(default=0)  # last accepted TOTP step (replay protection)
+    mfa_since = models.DateTimeField(null=True, blank=True)
+    backup_codes = models.JSONField(default=list, blank=True)  # sha256 hashes
+
+    def __str__(self):
+        return f"{self.user.username} ({self.role}{', SOC Lead' if self.soc_lead else ''})"
+
+
+class LoginSession(models.Model):
+    """Metadata for a real sign-in session (django_session holds the session itself)."""
+    session_key = models.CharField(max_length=40, unique=True)
+    user = models.ForeignKey("auth.User", on_delete=models.CASCADE, related_name="login_sessions")
+    ip = models.GenericIPAddressField(null=True, blank=True)
+    agent = models.CharField(max_length=255, blank=True)
+    mfa = models.BooleanField(default=False)
+    created = models.DateTimeField(auto_now_add=True)
+    last_seen = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-last_seen"]
+
+    @property
+    def device(self):
+        a = self.agent
+        os_ = next((n for k, n in [("iPhone", "iPhone"), ("iPad", "iPad"), ("Android", "Android"), ("Mac OS", "macOS"),
+                                    ("Windows", "Windows"), ("Linux", "Linux")] if k in a), "Unknown OS")
+        br = next((n for k, n in [("Edg/", "Edge"), ("Chrome/", "Chrome"), ("Firefox/", "Firefox"), ("Safari/", "Safari"),
+                                   ("curl/", "curl")] if k in a), "Browser")
+        return f"{br} on {os_}"
+
+
+class PasswordResetRequest(models.Model):
+    """'Forgot password' request from an account without MFA; handled by an Admin on the IAM page."""
+    user = models.ForeignKey("auth.User", on_delete=models.CASCADE, related_name="reset_requests")
+    ip = models.GenericIPAddressField(null=True, blank=True)
+    created = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created"]

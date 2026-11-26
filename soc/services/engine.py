@@ -1,0 +1,734 @@
+"""Smart Detection Engine, incident automation and Response Center.
+
+Python/PostgreSQL port of the reference artifact's in-browser engine:
+events -> 10 windowed detection rules -> alerts (dedup + severity upgrade)
+-> automatic incidents (High/Critical) -> response actions (auto/approval)
+-> verification after VERIFY_SECONDS.
+"""
+import hashlib
+import random
+from datetime import timedelta
+
+from django.db import transaction
+from django.utils import timezone
+
+from soc import catalog as C
+from soc.models import (Alert, AuditLog, BlockedIP, Counter, DetectionRule, FirewallRule, Host,
+                        Incident, IncidentTask, ResponseAction, SecurityEvent, Setting, SocUser,
+                        TimelineEntry, UserSession, SEV_RANK)
+
+ms = timedelta(milliseconds=1)
+
+
+def now():
+    return timezone.now()
+
+
+def hs(s):
+    """Same string hash as the reference (h*31+c) >>> 0."""
+    h = 0
+    for ch in s:
+        h = (h * 31 + ord(ch)) & 0xFFFFFFFF
+    return h
+
+
+def hip(s):
+    return "10.0.%d.%d" % (hs(str(s)) % 8 + 1, hs(str(s) + "x") % 200 + 10)
+
+
+def fm(td):
+    m = round(abs(td.total_seconds()) / 60)
+    return f"{m // 60}h {m % 60}m" if m >= 60 else f"{m} min"
+
+
+def fmin(m):
+    return (f"{m // 60} h" if m % 60 == 0 else f"{m / 60} h") if m >= 60 else f"{m} min"
+
+
+# ------------------------------------------------------------------ audit / blocklist
+def aud(text, t=None):
+    AuditLog.objects.create(action=text, t=t or now())
+
+
+def is_bl(ip):
+    return bool(ip) and BlockedIP.objects.filter(ip=ip).exists()
+
+
+def add_bl(ip, why, quiet=False):
+    """Return (ok, message)."""
+    if BlockedIP.objects.filter(ip=ip).exists():
+        return False, "IP is already in the blocklist"
+    BlockedIP.objects.create(ip=ip, reason=why)
+    if not quiet:
+        aud(f"Block IP {ip} at the firewall")
+    return True, f"IP {ip} blocked"
+
+
+# ------------------------------------------------------------------ events
+def _ev_msg(e):
+    fl, ev = e.fl or {}, e.ev
+    k = fl.get("k")
+    M = {
+        "login_failed": lambda: f"Failed login for {e.user} from {e.ip}",
+        "login_success": lambda: f"Login succeeded: {e.user} from {e.ip} ({e.cc})",
+        "waf_sqli": lambda: "WAF: payload SQLi" + (f" ({fl['tool']})" if fl.get("tool") else "") + f" from {e.ip}" + (" — response contains a database error" if fl.get("leak") else " blocked"),
+        "waf_web": lambda: "WAF: " + {"xss": "XSS", "trav": "path traversal", "rce": "payload RCE", "shell": "webshell / reverse connection"}.get(k, k) + f" from {e.ip}",
+        "fw_deny": lambda: f"Connections from blocklisted IPs denied: {e.ip}" if e.blocked else f"Connections denied {e.ip} → port {e.port}",
+        "port_scan": lambda: f"Port scan from {e.ip}: {e.n} different ports",
+        "ips_alert": lambda: f"IPS: exploit attempt from {e.ip}",
+        "traffic_spike": lambda: f"Traffic surge {e.x}× baseline toward {e.host} ({e.n} Source IP)",
+        "svc_down": lambda: f"Health check failed: {e.host} not responding",
+        "malware_detect": lambda: f"Endpoint Agent: {fl.get('fam')} on {e.host}" + (" (quarantined)" if fl.get("q") else " (quarantine failed)"),
+        "file_encrypt": lambda: f"Endpoint Agent: {e.n} files encrypted on {e.host}",
+        "shadow_del": lambda: f"Endpoint Agent: shadow copy deleted on {e.host}",
+        "login_anomaly": lambda: f"IdP: anomalous login {e.user} (" + {"newdev": "new device", "country": "new country", "travel": "impossible travel", "offhours": "outside working hours"}.get(k, k) + f") from {e.cc}",
+        "priv_action": lambda: f"{e.user} performed a privileged action: {fl.get('act')}",
+        "arp_spoof": lambda: f"ARP spoofing on {e.host}: IP {e.ip} mapped to duplicate MAC",
+        "cert_mismatch": lambda: f"TLS certificate mismatch on {e.host} (SSL stripping indication)",
+        "cred_intercept": lambda: f"IDS: credentials intercepted on segment {e.host}",
+        "mail_phish": lambda: "Phishing email " + ("blocked" if fl.get("bl") else "delivered") + f" to {e.user} from {e.ip}",
+        "link_click": lambda: f"{e.user} clicked a phishing link",
+        "attach_open": lambda: f"{e.user} opened a malicious attachment (macro executed)",
+        "cred_submit": lambda: f"{e.user} entered credentials on a phishing site",
+        "av_disabled": lambda: f"Security agent stopped on {e.host}",
+        "log_cleared": lambda: f"Logs deleted on {e.host} (wevtutil cl / history -c)",
+        "audit_off": lambda: f"Audit logging disabled on {fl.get('hosts', 1)} host(s)",
+        "log_gap": lambda: f"Abnormal log gap from {e.host}",
+    }
+    f = M.get(ev)
+    return f() if f else e.msg
+
+
+EVD = {"login_failed": ("AD", "low"), "login_success": ("AD", "info"), "waf_sqli": ("WAF", "med"),
+       "waf_web": ("WAF", "med"), "fw_deny": ("Firewall", "low"), "port_scan": ("Firewall", "low"),
+       "ips_alert": ("IPS", "high"), "traffic_spike": ("Network", "med"), "svc_down": ("Monitoring", "high"),
+       "malware_detect": ("Endpoint", "high"), "file_encrypt": ("Endpoint", "high"), "shadow_del": ("Endpoint", "high"),
+       "login_anomaly": ("IdP", "med"), "priv_action": ("IdP", "high"), "arp_spoof": ("Network", "med"),
+       "cert_mismatch": ("Proxy", "high"), "cred_intercept": ("IDS", "high"), "mail_phish": ("Mail", "low"),
+       "link_click": ("Proxy", "med"), "attach_open": ("Endpoint", "high"), "cred_submit": ("Proxy", "high"),
+       "av_disabled": ("Endpoint", "med"), "log_cleared": ("Wazuh", "high"), "audit_off": ("Wazuh", "high"),
+       "log_gap": ("Wazuh", "low"), "waf_block": ("WAF", "med"), "proc_start": ("Endpoint", "info"),
+       "dns_query": ("Wazuh", "info")}
+
+
+def build_event(ev, t=None, **o):
+    src, sev = EVD[ev]
+    e = SecurityEvent(t=t or now(), ev=ev, src=src, sev=sev, ip=o.get("ip", ""), user=o.get("user", ""),
+                      host=o.get("host", ""), cc=o.get("cc", "ID"), port=o.get("port", 0), n=o.get("n", 1),
+                      x=o.get("x", 0), fl=o.get("fl", {}), msg=o.get("msg", ""))
+    return e
+
+
+def finalize(e, bl_set=None):
+    bl = (e.ip in bl_set) if bl_set is not None else is_bl(e.ip)
+    if e.ip and bl and e.ev in C.ATKEV:
+        e.ev, e.src, e.sev, e.blocked = "fw_deny", "Firewall", "low", True
+    e.msg = _ev_msg(e)
+    e.code = "EV-%d" % Counter.next("ev")
+    return e
+
+
+def emit(ev, t=None, **o):
+    e = finalize(build_event(ev, t, **o))
+    e.save()
+    Counter.add("evn")
+    return e
+
+
+USR = ["sari", "budi", "ayu", "dimas"]
+HST = ["fin-srv-03", "hr-laptop-17", "dev-ci-04", "db-core-02", "mkt-laptop-09"]
+CCS = ["RU", "CN", "BR", "VN", "IR"]
+
+
+def atk_ip():
+    p = random.choice([("198.51.100.", 30, 59), ("203.0.113.", 210, 239), ("192.0.2.", 100, 129)])
+    return p[0] + str(p[1] + random.randrange(p[2] - p[1]))
+
+
+def spec(m, L):
+    """Staged attack scenario: list of (offset_ms, ev, opts)."""
+    ip, cc, u, h, s = atk_ip(), random.choice(CCS), USR[L], random.choice(HST), []
+    if m == 0:
+        c = [3, 5, 10, 6][L]
+        s += [(i * 350, "login_failed", dict(ip=ip, user=u, cc=cc)) for i in range(c)]
+        if L == 3:
+            s.append((c * 350 + 400, "login_success", dict(ip=ip, user=u, cc=cc)))
+    elif m == 1:
+        c1 = [2, 6, 11, 4][L]
+        s += [(i * 300, "waf_sqli", dict(ip=ip, host="web-prod-01", cc=cc, fl={"tool": "sqlmap" if L == 2 else 0, "leak": L == 3 and i == c1 - 1})) for i in range(c1)]
+    elif m == 2:
+        k = [["xss", "trav"], ["trav", "trav", "trav", "xss"], ["trav", "rce"], ["rce", "shell"]][L]
+        s += [(j * 500, "waf_web", dict(ip=ip, host="web-prod-01", cc=cc, fl={"k": x})) for j, x in enumerate(k)]
+    elif m == 3:
+        s.append((0, "port_scan", dict(ip=ip, cc=cc, n=[12, 60, 220, 40][L])))
+        if L == 3:
+            s.append((1500, "ips_alert", dict(ip=ip, cc=cc)))
+    elif m == 4:
+        x, n = [2, 4, 12, 15][L], [20, 45, 140, 320][L]
+        s += [(i * 700, "traffic_spike", dict(ip=ip, host="web-prod-01", x=x, n=n)) for i in range(3)]
+        if L == 3:
+            s.append((2400, "svc_down", dict(host="web-prod-01")))
+    elif m == 5:
+        f = [["PUA.Adware", 1, 1], ["Trojan.Dropper", 1, 0], ["Trojan.Loader", 0, 0], ["Ransom.Generic", 0, 0]][L]
+        s.append((0, "malware_detect", dict(host=h, fl={"fam": f[0], "q": f[1], "pua": f[2]})))
+        if L == 3:
+            s += [(800, "file_encrypt", dict(host=h, n=240)), (1500, "shadow_del", dict(host=h))]
+    elif m == 6:
+        uu = ["sari", "budi", "dimas", "rina"][L]
+        s.append((0, "login_anomaly", dict(user=uu, ip=ip, cc=cc, fl={"k": ["newdev", "country", "travel", "travel"][L]})))
+        if L == 3:
+            s.append((1200, "priv_action", dict(user=uu, ip=ip, cc=cc, fl={"act": "customer data export"})))
+    elif m == 7:
+        sw = "sw-fin-01"
+        if L == 0:
+            s.append((0, "arp_spoof", dict(host=sw, ip="10.20.0.15")))
+        elif L == 1:
+            s += [(i * 600, "arp_spoof", dict(host=sw, ip="10.20.0.15")) for i in range(3)]
+        elif L == 2:
+            s.append((0, "cert_mismatch", dict(host=sw)))
+        else:
+            s.append((0, "cred_intercept", dict(host=sw)))
+    elif m == 8:
+        pu = "ayu" if L == 3 else u
+        s.append((0, "mail_phish", dict(user=pu, ip=ip, fl={"bl": L == 0})))
+        if L >= 1:
+            s.append((900, "link_click", dict(user=pu, ip=ip)))
+        if L >= 2:
+            s.append((1800, "cred_submit", dict(user=pu, ip=ip)))
+        if L == 3:
+            s.append((2700, "login_anomaly", dict(user=pu, ip=ip, cc=cc, fl={"k": "travel"})))
+    else:
+        s.append((0, ["log_gap", "av_disabled", "log_cleared", "audit_off"][L], dict(host=h, fl={"hosts": 3})))
+    return s
+
+
+def launch(m, level, t0=None):
+    """Emit a staged scenario. Live: events get future timestamps and are
+    picked up by the engine as their time arrives (same effect as setTimeout)."""
+    base = t0 or now()
+    bl = set(BlockedIP.objects.values_list("ip", flat=True))
+    objs = [finalize(build_event(ev, base + off * ms, **o), bl) for off, ev, o in spec(m, C.SEVR[level])]
+    SecurityEvent.objects.bulk_create(objs)
+    Counter.add("evn", len(objs))
+    return len(objs)
+
+
+def noise():
+    r, u = random.random(), random.choice(USR)
+    ip = "203.0.113.%d" % (100 + random.randrange(40))
+    if r < .4:
+        emit("login_success", ip=ip, user=u)
+    elif r < .6:
+        emit("dns_query", user=u, msg=f"DNS query from {u} to cdn.example.com")
+    elif r < .8:
+        emit("proc_start", user=u, msg=f"Process run by {u} (powershell.exe)")
+    elif r < .92:
+        emit("fw_deny", ip=ip, port=random.choice([22, 80, 443, 445, 3389, 8080]))
+    else:
+        emit("login_failed", ip=ip, user=u)
+
+
+# ------------------------------------------------------------------ detection rules
+def _grp(a, k):
+    o = {}
+    for e in a:
+        v = getattr(e, k)
+        if v:
+            o.setdefault(v, []).append(e)
+    return o
+
+
+def _ids(a):
+    return [e.code for e in a]
+
+
+def _uniq(a):
+    return list(dict.fromkeys(a))
+
+
+class Window:
+    def __init__(self, events, n):
+        self.events, self.n = events, n
+
+    def __call__(self, minutes, types):
+        f = self.n - timedelta(minutes=minutes)
+        return sorted([e for e in self.events if f <= e.t <= self.n and not e.blocked and e.ev in types],
+                      key=lambda e: e.t)
+
+
+def r_bruteforce(w, n, ctx):
+    o = []
+    for ip, a in _grp(w(10, {"login_failed", "login_success"}), "ip").items():
+        f = [e for e in a if e.ev == "login_failed"]
+        c = len(f)
+        if c < 3:
+            continue
+        lf = f[-1].t
+        ok = next((e for e in a if e.ev == "login_success" and e.t > lf), None)
+        adm = any(e.user in C.PRIV for e in f)
+        s = "High" if c >= 10 else "Medium" if c >= 5 else "Low"
+        why = f"{c} failed logins in 10 minutes"
+        if ok and c >= 5:
+            s = "Critical"; why += f", followed by a successful login ({ok.user})"
+        elif adm and c >= 5:
+            if C.SEVR[s] < 2:
+                s = "High"
+            why += " on a privileged account"
+        o.append(dict(ent=ip, sev=s, why=why, ids=_ids(a), ip=ip, user=f[0].user, asset="idp-sso-01", t0=a[0].t))
+    return o
+
+
+def r_sqli(w, n, ctx):
+    o = []
+    for ip, a in _grp(w(10, {"waf_sqli"}), "ip").items():
+        c = len(a)
+        lk = any(e.fl.get("leak") for e in a)
+        tl = any(e.fl.get("tool") for e in a)
+        s = "Critical" if lk else "High" if (c >= 10 or tl) else "Medium" if c >= 5 else "Low"
+        o.append(dict(ent=ip, sev=s, why=f"{c} SQLi payloads in 10 minutes" + (" (automated tool)" if tl else "") + (", response indicates a successful injection" if lk else ""),
+                      ids=_ids(a), ip=ip, asset="web-prod-01", t0=a[0].t))
+    return o
+
+
+def r_web(w, n, ctx):
+    o = []
+    for ip, a in _grp(w(10, {"waf_web"}), "ip").items():
+        k = [e.fl.get("k") for e in a]
+        c = len(a)
+        s = "Critical" if "shell" in k else "High" if "rce" in k else "Medium" if c >= 3 else "Low"
+        o.append(dict(ent=ip, sev=s, why=f"{c} attempts ({', '.join(_uniq(k))}) in 10 minutes", ids=_ids(a), ip=ip, asset="web-prod-01", t0=a[0].t))
+    return o
+
+
+def r_scan(w, n, ctx):
+    o = []
+    for ip, a in _grp(w(5, {"fw_deny", "port_scan", "ips_alert"}), "ip").items():
+        ps, c = set(), 0
+        for e in a:
+            if e.ev == "fw_deny" and e.port:
+                ps.add(e.port)
+            if e.ev == "port_scan":
+                c = max(c, e.n)
+        c += len(ps)
+        if c < 10:
+            continue
+        ex = any(e.ev == "ips_alert" for e in a)
+        it = ip.startswith("10.")
+        s = "Critical" if ex else "High" if (c >= 200 or it) else "Medium" if c >= 50 else "Low"
+        o.append(dict(ent=ip, sev=s, why=f"{c} different ports scanned in 5 minutes" + (" from an internal host" if it else "") + (", followed by an exploit attempt" if ex else ""),
+                      ids=_ids(a), ip=ip, asset="edge-fw-01", t0=a[0].t))
+    return o
+
+
+def r_ddos(w, n, ctx):
+    o = []
+    for h, a in _grp(w(5, {"traffic_spike", "svc_down"}), "host").items():
+        sp = [e for e in a if e.ev == "traffic_spike"]
+        x = max([e.x for e in sp] + [0])
+        sr = max([e.n for e in sp] + [0])
+        dn = any(e.ev == "svc_down" for e in a)
+        s = "Critical" if dn else "High" if (x >= 10 or sr >= 100) else "Medium" if x >= 3 else "Low" if x >= 2 else None
+        if not s:
+            continue
+        o.append(dict(ent=h, sev=s, why=f"Traffic {x}× baseline from {sr} Source IP" + (", service not responding" if dn else ""),
+                      ids=_ids(a), ip=sp[0].ip if sp else "", host=h, asset=h, t0=a[0].t))
+    return o
+
+
+def r_malware(w, n, ctx):
+    a = w(30, {"malware_detect", "file_encrypt", "shadow_del"})
+    o = []
+    for h, b in _grp(a, "host").items():
+        m = [e for e in b if e.ev == "malware_detect"]
+        rans = any((e.ev == "file_encrypt" and e.n >= 50) or e.ev == "shadow_del" for e in b)
+        fam = m[0].fl.get("fam") if m else ""
+        sp = bool(fam) and len(_grp([e for e in a if e.ev == "malware_detect" and e.fl.get("fam") == fam], "host")) >= 2
+        nq = any(not e.fl.get("q") for e in m)
+        pua = bool(m) and all(e.fl.get("pua") for e in m)
+        s = "Critical" if (rans or sp) else "High" if nq else "Low" if pua else "Medium"
+        why = ("Ransomware behavior (mass encryption / shadow copy deletion)" if rans else "Malware spreads to ≥ 2 hosts" if sp
+               else "Malware detected but failed to quarantine" if nq else "PUA/adware quarantined" if pua else "Malware detected and quarantined")
+        o.append(dict(ent=h, sev=s, why=why + (f" ({fam})" if fam else ""), ids=_ids(b), host=h, asset=h, t0=b[0].t))
+    return o
+
+
+def r_account(w, n, ctx):
+    o = []
+    for u, b in _grp(w(60, {"login_anomaly", "priv_action", "login_success"}), "user").items():
+        an = [e for e in b if e.ev == "login_anomaly"]
+        pr = next((e for e in b if e.ev == "priv_action" and any(x.t <= e.t for x in an)), None)
+        ls = [e for e in b if e.ev == "login_success"]
+        trL = any(f.cc != e.cc and abs((f.t - e.t).total_seconds()) < 3600 for i, e in enumerate(ls) for j, f in enumerate(ls) if i != j)
+        tr = trL or any(e.fl.get("k") == "travel" for e in an)
+        co = any(e.fl.get("k") == "country" for e in an)
+        oh = any(e.fl.get("k") == "offhours" for e in an) and u in C.PRIV
+        nd = any(e.fl.get("k") == "newdev" for e in an)
+        s = "Critical" if pr else "High" if tr else "Medium" if (co or oh) else "Low" if nd else None
+        if not s:
+            continue
+        ev = an + ([pr] if pr else []) + (ls if trL else [])
+        t0s = [e.t for e in an + (ls if trL else [])]
+        o.append(dict(ent=u, sev=s, why=(f"Privileged action ({pr.fl.get('act')}) after an anomalous login" if pr else "Impossible travel (≥ 2 countries within < 60 minutes)" if tr
+                                         else "Login from a new country / outside working hours (privileged)" if (co or oh) else "Login from a new device"),
+                      ids=_uniq(_ids(ev)), ip=(an[0].ip if an else (ls[0].ip if ls else "")), user=u, asset="idp-sso-01", t0=min(t0s) if t0s else n))
+    return o
+
+
+def r_mitm(w, n, ctx):
+    o = []
+    for h, a in _grp(w(15, {"arp_spoof", "cert_mismatch", "cred_intercept"}), "host").items():
+        ar = sum(1 for e in a if e.ev == "arp_spoof")
+        cr = any(e.ev == "cred_intercept" for e in a)
+        ce = any(e.ev == "cert_mismatch" for e in a)
+        s = "Critical" if cr else "High" if ce else "Medium" if ar >= 2 else "Low"
+        o.append(dict(ent=h, sev=s, why=(f"Credentials intercepted on segment {h}" if cr else "TLS certificate mismatch (SSL stripping indication)" if ce else f"{ar} ARP anomaly / duplicate IP-MAC"),
+                      ids=_ids(a), ip=a[0].ip, host=h, asset=h, t0=a[0].t))
+    return o
+
+
+def r_phish(w, n, ctx):
+    o = []
+    for u, a in _grp(w(60, {"mail_phish", "link_click", "attach_open", "cred_submit", "login_anomaly"}), "user").items():
+        t = lambda x: any(e.ev == x for e in a)
+        if not (t("mail_phish") or t("link_click") or t("attach_open") or t("cred_submit")):
+            continue
+        hi = t("cred_submit") or t("attach_open")
+        s = "Critical" if (hi and t("login_anomaly")) else "High" if hi else "Medium" if t("link_click") else "Low"
+        why = ("Credentials entered followed by an anomalous login by the same user" if s == "Critical" else "Credentials entered or malicious attachment opened" if hi
+               else "User clicked a phishing link" if s == "Medium" else "Phishing email blocked/reported")
+        o.append(dict(ent=u, sev=s, why=why, ids=_ids(a), ip=a[0].ip if a else "", user=u, asset="mail-gw-01", t0=a[0].t))
+    return o
+
+
+def r_evasion(w, n, ctx):
+    o = []
+    for h, a in _grp(w(30, {"av_disabled", "log_cleared", "audit_off", "log_gap"}), "host").items():
+        t = lambda x: any(e.ev == x for e in a)
+        ao = next((e for e in a if e.ev == "audit_off"), None)
+        busy = any(z.asset == h and z.rule != "R-1010" and (n - z.t).total_seconds() < 3600 for z in ctx["recent"])
+        multi = ao is not None and (ao.fl.get("hosts") or 1) >= 2
+        s = "Critical" if multi else "Critical" if (t("log_cleared") and busy) else "High" if t("log_cleared") else "Medium" if t("av_disabled") else "Low"
+        why = (f"Audit logging disabled on {ao.fl.get('hosts')} hosts" if multi else ("Logs deleted" + (" on the host under attack" if busy else "")) if t("log_cleared")
+               else "Security agent stopped" if t("av_disabled") else "Abnormal log gap")
+        o.append(dict(ent=h, sev=s, why=why, ids=_ids(a), host=h, asset=h, t0=a[0].t))
+    return o
+
+
+RULES = [r_bruteforce, r_sqli, r_web, r_scan, r_ddos, r_malware, r_account, r_mitm, r_phish, r_evasion]
+
+
+# ------------------------------------------------------------------ incidents
+def tl(inc, ty, tx, by="System", t=None):
+    TimelineEntry.objects.create(incident=inc, ty=ty, tx=tx, by=by, t=t or now())
+    Incident.objects.filter(pk=inc.pk).update(updated=now())
+
+
+def mk_tasks(inc, st=0, part=0):
+    c, objs = {}, []
+    for k, (p, name) in enumerate(C.TSK):
+        c[p] = c.get(p, 0) + 1
+        done = p < st or (p == st and c[p] <= part)
+        objs.append(IncidentTask(incident=inc, order=k, phase=p, name=name, done=done))
+    IncidentTask.objects.bulk_create(objs)
+
+
+def new_inc(title, sev, owner=C.OWN[0], auto=False, ack=None, assets=None, iocs=None, tech=None, code=None,
+            st=0, part=0, created=None, impact=None, closed=None, pir=None, b_resp=False, timeline=None):
+    if not code:
+        code = "INC-%d" % Counter.next("inc", 5000)
+    assets = assets or []
+    inc = Incident.objects.create(code=code, title=title, sev=sev, stage=st, owner=owner, created=created or now(), ack=ack,
+                                  closed=closed, assets=assets, iocs=iocs or [], tech=tech or [], auto=auto, pir=pir, b_resp=b_resp,
+                                  impact=impact or {"u": "—", "s": len(assets), "d": "Not yet assessed"})
+    mk_tasks(inc, st, part)
+    if timeline:
+        TimelineEntry.objects.bulk_create([TimelineEntry(incident=inc, t=now() - timedelta(minutes=m), ty=ty, by=by, tx=tx) for m, ty, by, tx in timeline])
+    else:
+        tl(inc, "sys", f"Incident created automatically from alert correlation (severity {sev})" if auto else "Incident created by analyst")
+    return inc
+
+
+def dues(i):
+    d = C.SLAD[i.sev]
+    return dict(r=i.created + timedelta(minutes=d[0]), s=i.created + timedelta(minutes=d[1]),
+                rt=timedelta(minutes=d[0]), st=timedelta(minutes=d[1]))
+
+
+def done_task(i, prefix):
+    IncidentTask.objects.filter(incident=i, name__startswith=prefix).update(done=True)
+
+
+def link_ra(a):
+    ResponseAction.objects.filter(alert=a).update(incident=a.incident)
+
+
+def inc_ingest(a, flashes):
+    sv = a.severity
+    if sv not in ("Critical", "High"):
+        return
+    cutoff = now() - timedelta(hours=6)
+    op = None
+    for i in Incident.objects.filter(stage__lt=5, created__gte=cutoff):
+        if (a.asset in i.assets and a.technique in i.tech) or any(x.get("v") == a.ip for x in i.iocs):
+            op = i
+            break
+    if op:
+        a.incident = op
+        a.save(update_fields=["incident"])
+        link_ra(a)
+        if a.asset not in op.assets:
+            op.assets.append(a.asset)
+        if not any(x.get("v") == a.ip for x in op.iocs):
+            op.iocs.append({"t": "IP", "v": a.ip})
+        op.save(update_fields=["assets", "iocs"])
+        tl(op, "alert", f"Alert {a.code} correlated: {a.title}")
+        if C.SEVR[sv] > C.SEVR[op.sev]:
+            op.sev = sv
+            op.save(update_fields=["sev"])
+            tl(op, "sla", f"Severity automatically raised to {sv} (SLA recalculated)")
+    elif sv == "Critical" or random.random() < .5:
+        n = new_inc(a.title, sv, auto=True, assets=[a.asset], iocs=[{"t": "IP", "v": a.ip}], tech=[a.technique])
+        a.incident = n
+        a.save(update_fields=["incident"])
+        link_ra(a)
+        tl(n, "alert", f"Alert {a.code} triggers incident creation")
+        flashes.append(f"New incident {n.code} created automatically")
+
+
+def inc_up(a, sv, flashes):
+    i = a.incident
+    if i and i.stage < 5 and C.SEVR[sv] > C.SEVR[i.sev]:
+        i.sev = sv
+        i.save(update_fields=["sev"])
+        tl(i, "sla", f"Severity automatically raised to {sv} ({a.code} increased)")
+    elif not i and sv in ("High", "Critical"):
+        inc_ingest(a, flashes)
+
+
+def inc_sla(n, flashes):
+    for i in Incident.objects.filter(stage__lt=5):
+        d = dues(i)
+        if not i.ack and not i.b_resp and n > d["r"]:
+            i.b_resp = True
+            i.save(update_fields=["b_resp"])
+            tl(i, "sla", f"Response SLA missed ({fmin(C.SLAD[i.sev][0])}). Automatically escalated to SOC Lead.")
+            flashes.append(f"Response SLA missed: {i.code}")
+        if not i.b_res and n > d["s"]:
+            i.b_res = True
+            i.save(update_fields=["b_res"])
+            tl(i, "sla", f"Resolution SLA missed ({fmin(C.SLAD[i.sev][1])}). Escalate to the CISO.")
+            flashes.append(f"Resolution SLA missed: {i.code}")
+
+
+def inc_sim():
+    for i in Incident.objects.filter(stage__lt=5):
+        if random.random() < .06:  # ~0.3 per 5 s at a 1 s tick
+            tl(i, "sys", random.choice(C.SIMT[i.stage]))
+
+
+def inc_closed(i):
+    Alert.objects.filter(incident=i).update(status="Resolved")
+
+
+# ------------------------------------------------------------------ response actions
+def target(k, a):
+    t = C.TG[k]
+    return a.ip if t == "ip" else (a.user or a.entity) if t == "usr" else a.asset
+
+
+def gen_acts(a, n=None, backfill=False):
+    if a.method is None or a.severity == "Low":
+        return
+    M = C.ATK[a.method]
+    rauto = Setting.get("rauto", True)
+    for idx, (k, title, risk, ap) in enumerate(M["rs"]):
+        if a.severity == "Medium" and idx > 0:
+            continue
+        tg = target(k, a)
+        if ResponseAction.objects.filter(key=k, target=tg, alert=a).exists():
+            continue
+        t = (n or a.t) if backfill else now()
+        x = ResponseAction.objects.create(code="RSP-%d" % Counter.next("rsp", 100), alert=a, method=a.method, key=k, title=title,
+                                          target=tg, risk=risk, needs_approval=bool(ap),
+                                          status="Awaiting approval" if ap else "Recommended", t=t, incident=a.incident)
+        if rauto and not ap and risk == "Low":
+            if backfill:
+                exec_act(x, "Auto (low risk)", (n or a.t) + timedelta(seconds=2), backfill=True)
+            else:
+                x.auto_at = now() + timedelta(seconds=C.GRACE_SECONDS)
+                x.save(update_fields=["auto_at"])
+
+
+def blk_after(ip, t):
+    for e in SecurityEvent.objects.filter(ip=ip, t__gt=t, blocked=False, ev__in=C.ATKEV).exclude(ev="fw_deny"):
+        e.ev, e.src, e.sev, e.blocked = "fw_deny", "Firewall", "low", True
+        e.msg = _ev_msg(e)
+        e.save()
+
+
+def exec_act(x, by, t=None, backfill=False):
+    a, i, k, tg = x.alert, x.incident, x.key, str(x.target)
+    t = t or now()
+    if k == "blk":
+        if not is_bl(tg):
+            BlockedIP.objects.create(ip=tg, reason=f"Response {x.code}", t=t)
+        if backfill:
+            blk_after(tg, t)
+    elif k == "iso":
+        Host.objects.filter(name=tg).update(isolated=True)
+    elif k in ("cred", "sess", "mfa"):
+        u = SocUser.objects.filter(name__istartswith=tg).first()
+        if u:
+            if k == "cred":
+                u.status = "Suspended"
+            if k == "mfa":
+                u.mfa = "Authenticator"
+            u.save()
+            UserSession.objects.filter(user=u).delete()
+    elif k in ("waf", "rate", "seg"):
+        if backfill and k != "seg":
+            blk_after(tg, t)
+        last = FirewallRule.objects.filter(is_default=True).first()
+        order = (last.order - 1) if last else 0
+        name = {"waf": "WAF: payload blocked from ", "rate": "Rate limit ", "seg": "Segmentation ACL "}[k] + tg
+        if not FirewallRule.objects.filter(name=name).exists():
+            FirewallRule.objects.create(order=order, name=name, src="User zone" if k == "seg" else tg,
+                                        dst=a.asset if a else "Any", port="Any", action="Deny", hits=0, enabled=True)
+    elif k == "cdn":
+        Setting.put("ddos", {"on": True, "t": t.isoformat()})
+    x.status, x.executed_at, x.executed_by, x.auto_at = "Executed", t, by, None
+    x.save()
+    if i:
+        tl(i, "act", f"Response {x.code} executed ({by}): {x.title} → {tg}", by, t)
+        pf = {"blk": "Block IOC", "iso": "Isolate", "cred": "Revoke session", "sess": "Revoke session",
+              "patch": "Patch the exploited", "restore": "Restore the system"}.get(k)
+        if pf:
+            done_task(i, pf)
+    aud(f"Response {x.code} executed: {x.title} → {tg}", t)
+
+
+ATTACK_HOST_EVS = ["malware_detect", "file_encrypt", "shadow_del", "arp_spoof", "cred_intercept", "log_cleared", "audit_off", "av_disabled"]
+USER_EVS = ["login_anomaly", "priv_action", "cred_submit", "link_click"]
+
+
+def verify(x, at=None):
+    k, tg = x.key, x.target
+    qs = SecurityEvent.objects.filter(t__gt=x.executed_at, blocked=False)
+    if k in ("blk", "waf", "rate"):
+        late = qs.filter(ip=tg, ev__in=C.ATKEV).exclude(ev="fw_deny").count()
+    elif C.TG[k] == "usr":
+        late = sum(1 for e in qs.filter(user=tg) if e.ev in USER_EVS or (e.ev == "login_success" and e.cc != "ID"))
+    else:
+        late = qs.filter(host=tg, ev__in=ATTACK_HOST_EVS).count()
+    bl = SecurityEvent.objects.filter(t__gt=x.executed_at, blocked=True, ip=tg).count()
+    ok = late == 0
+    x.verify = {"t": (at or now()).isoformat(), "ok": ok, "late": late, "bl": bl}
+    x.status = "Verified" if ok else "Verification failed"
+    x.save(update_fields=["verify", "status"])
+    if x.incident:
+        tl(x.incident, "act" if ok else "sla",
+           f"Verify {x.code}: " + (("passed" + (f" ({bl} attempts blocked after mitigation)" if bl else "")) if ok else f"failed ({late} follow-up activity)"), "System")
+
+
+def resp_tick(n):
+    for x in ResponseAction.objects.filter(status="Recommended", auto_at__isnull=False, auto_at__lte=n):
+        exec_act(x, "Auto (low risk)", n)
+    for x in ResponseAction.objects.filter(status="Executed", executed_at__lte=n - timedelta(seconds=C.VERIFY_SECONDS)):
+        verify(x, n)
+
+
+# ------------------------------------------------------------------ engine core
+def fire(m, f, n, ctx, backfill=False):
+    M = C.ATK[m]
+    ex = next((a for a in ctx["recent"] if a.rule == M["rid"] and any(i in a.ev_ids for i in f["ids"])), None)
+    if ex:
+        changed = False
+        if len(f["ids"]) >= len(ex.ev_ids) and set(f["ids"]) != set(ex.ev_ids):
+            ex.ev_ids, changed = f["ids"], True
+        ex.evn = len(ex.ev_ids)
+        if C.SEVR[f["sev"]] > C.SEVR[ex.severity]:
+            ex.severity, ex.crit, changed = f["sev"], f["why"], True
+            ex.hist = ex.hist + [[int(n.timestamp() * 1000), f["sev"]]]
+            ex.read = False
+            DetectionRule.objects.filter(idx=m).update(last=n)
+            ex.save()
+            if not backfill:
+                inc_up(ex, f["sev"], ctx["flashes"])
+            gen_acts(ex, n, backfill)
+        elif changed:
+            ex.save(update_fields=["ev_ids", "evn"])
+        return
+    tp = [M["ttl"], f["sev"], M["tac"], M["mt"] + " " + M["mn"], M["ow"], M["iso"], M["nist"], M["cis"], M["rs"][0][1]]
+    a = Alert.objects.create(code="ALR-%d" % Counter.next("alr", 1000), t=n, title=tp[0], severity=tp[1], tactic=tp[2],
+                             technique=tp[3], owasp=tp[4], iso=tp[5], nist=tp[6], cis=tp[7], response=tp[8], asset=f["asset"],
+                             ip=f.get("ip") or hip(f.get("host") or f["ent"]), user=f.get("user", ""), host=f.get("host", ""),
+                             entity=f["ent"], rule=M["rid"], method=m, crit=f["why"], ev_ids=f["ids"], evn=len(f["ids"]),
+                             t_event=f["t0"], hist=[[int(n.timestamp() * 1000), f["sev"]]], read=backfill)
+    ctx["recent"].insert(0, a)
+    Counter.add("fired")
+    DetectionRule.objects.filter(idx=m).update(last=n)
+    from django.db.models import F
+    DetectionRule.objects.filter(idx=m).update(hits=F("hits") + 1)
+    if not backfill:
+        inc_ingest(a, ctx["flashes"])
+    gen_acts(a, n, backfill)
+
+
+def run_engine(n, events=None, ctx=None, backfill=False):
+    Counter.add("eval")
+    ctx = ctx or new_ctx(n)
+    if events is None:
+        events = list(SecurityEvent.objects.filter(t__gte=n - timedelta(minutes=60), t__lte=n, blocked=False))
+    w = Window(events, n)
+    enabled = set(DetectionRule.objects.filter(enabled=True).values_list("idx", flat=True))
+    for m, rule in enumerate(RULES):
+        if m in enabled:
+            for f in rule(w, n, ctx):
+                fire(m, f, n, ctx, backfill)
+    return ctx
+
+
+def new_ctx(n):
+    return {"recent": list(Alert.objects.filter(t__gte=n - timedelta(hours=2), method__isnull=False)), "flashes": []}
+
+
+@transaction.atomic
+def tick(live=True):
+    """One real-time step (the reference's 1 s liveTick + SLA + response ticks)."""
+    n = now()
+    if live:
+        for _ in range(1 + random.randrange(3)):
+            noise()
+        if random.random() < .07:
+            r = random.random()
+            launch(random.randrange(10), "Low" if r < .4 else "Medium" if r < .7 else "High" if r < .9 else "Critical")
+    ctx = run_engine(n)
+    resp_tick(n)
+    inc_sla(n, ctx["flashes"])
+    inc_sim()
+    scan_tick(n, ctx["flashes"])
+    # retention: keep the last 8 days
+    if random.random() < .01:
+        SecurityEvent.objects.filter(t__lt=n - timedelta(days=8)).delete()
+    return ctx["flashes"]
+
+
+# ------------------------------------------------------------------ vulnerability scan
+def scan_tick(n, flashes):
+    from soc.models import ScanRun, Vulnerability
+    sc = Setting.get("scan", {})
+    if not sc.get("run"):
+        return
+    from datetime import datetime
+    t0 = datetime.fromisoformat(sc["t0"])
+    if (n - t0).total_seconds() < sc.get("dur", 5):
+        return
+    have = set(Vulnerability.objects.values_list("cve", flat=True))
+    nw = [p for p in C.CVEP if p[0] not in have][:2]
+    for p in nw:
+        Vulnerability.objects.create(cve=p[0], component=p[1], cvss=p[2], asset=p[3], kev=bool(p[4]), status=0, found_at=n)
+    ScanRun.objects.create(t=n, found=len(nw), duration="%d s" % max(1, round((n - t0).total_seconds())))
+    sc.update(run=False)
+    Setting.put("scan", sc)
+    aud(f"Scan completed: {len(nw)} new findings")
+    flashes.append(f"Scan completed: {len(nw)} new findings")

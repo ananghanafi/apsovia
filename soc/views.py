@@ -1,0 +1,1493 @@
+"""Page views + JSON endpoints for the APSOVIA SOC console."""
+import json
+import random
+import re
+from collections import Counter as Cnt
+from datetime import datetime, timedelta
+
+from django.core.paginator import Paginator
+from django.db import transaction
+from django.db.models import Count, Q, Sum
+from django.http import Http404, JsonResponse
+from django.shortcuts import redirect, render
+from django.urls import reverse
+from django.utils import timezone
+from django.views.decorators.http import require_GET, require_POST
+
+from soc import catalog as C
+from soc import rbac
+from soc import charts as CH
+from soc.models import (Alert, AuditLog, BlockedIP, Counter, DetectionRule, DlpIncident, DlpPolicy,
+                        EncryptedAsset, FirewallRule, Host, Incident, IncidentTask, IOCFeed, IpsSignature,
+                        LogSource, PlaybookCheck, ResponseAction, Risk, ScanRun, SecurityEvent, Setting,
+                        SocUser, TimelineEntry, UserSession, Vulnerability, SEV_RANK, Profile)
+from soc.services import engine as E
+
+def _asset_version():
+    """Changes whenever a CSS/JS file changes, so browsers never keep a stale copy."""
+    import os
+    d = os.path.join(os.path.dirname(__file__), "static", "soc")
+    return str(int(max(os.path.getmtime(os.path.join(r, f)) for r, _, fs in os.walk(d) for f in fs)))
+
+
+ASSET_V = _asset_version()
+SEV_ORDER = {"Critical": 0, "High": 1, "Medium": 2, "Low": 3}
+LC = {"Critical": "--crit", "High": "--high", "Medium": "--med", "Low": "--low"}
+REFRESH = {"dashboard": 6, "alerts": 6, "mitre": 6, "cases": 6, "siem": 6, "std0": 6, "std1": 6, "std2": 6, "std3": 6,
+           "flow": 2, "events": 2, "engine": 4, "resp": 2, "verify": 4, "threat": 4}
+
+
+def lvl(s):
+    return "Critical" if s >= 20 else "High" if s >= 12 else "Medium" if s >= 6 else "Low"
+
+
+def nav(user):
+    out, grp, shown = [], None, None
+    for key, title in C.TABS:
+        grp = C.NAV_GROUPS.get(key, grp)
+        if key.startswith("std") or not rbac.can_read(user, rbac.TAB_RES[key]):
+            continue
+        out.append({"key": key, "title": title, "group": grp if grp != shown else None})
+        shown = grp
+    return out
+
+
+def base(request, tab, **kw):
+    u = request.user
+    role, lead = rbac.role_of(u)
+    can_alert = rbac.can_read(u, "Alert")
+    ctx = {"tab": tab, "title": C.TAB_TITLE.get(tab, "My Account"), "asset_v": ASSET_V, "nav": nav(u), "now": timezone.now(),
+           "std_menu": [(n, k) for n, k in C.STD_MENU if rbac.can_read(u, rbac.TAB_RES[k])],
+           "refresh": REFRESH.get(tab, 0), "unread": Alert.objects.filter(read=False).count() if can_alert else 0,
+           "can_alert": can_alert, "soc_role": role, "soc_lead": lead,
+           "page_level": rbac.level(u, rbac.TAB_RES[tab]) if tab in rbac.TAB_RES else "RW", "deny": ",".join(rbac.denied_actions(u))}
+    ctx.update(kw)
+    return ctx
+
+
+def page(request, tab, tpl=None, **kw):
+    return render(request, f"soc/pages/{tpl or tab}.html", base(request, tab, **kw))
+
+
+def stat():
+    n = timezone.now()
+    act = list(Incident.objects.filter(stage__lt=5))
+    mt = Alert.objects.filter(t_event__isnull=False).only("t", "t_event")
+    mttd = [(a.t - a.t_event).total_seconds() for a in mt]
+    ra = Cnt(ResponseAction.objects.values_list("status", flat=True))
+    open_ = Alert.objects.exclude(status="Resolved")
+    return {
+        "e60": SecurityEvent.objects.filter(t__gt=n - timedelta(minutes=1), t__lte=n).count(),
+        "open": open_.count(), "hc": open_.filter(severity__in=["High", "Critical"]).count(),
+        "act": len(act), "br": sum(1 for i in act if (not i.ack and n > E.dues(i)["r"]) or n > E.dues(i)["s"]),
+        "pend": ra["Awaiting approval"], "exe": ra["Executed"] + ra["Verified"] + ra["Verification failed"],
+        "ver": ra["Verified"], "vf": ra["Verification failed"], "on": DetectionRule.objects.filter(enabled=True).count(),
+        "mttd": sum(mttd) / len(mttd) if mttd else 0, "inc": Alert.objects.filter(incident__isnull=False).count(),
+    }
+
+
+def mttd_txt(s):
+    return f"{round(s)} s" if s else "—"
+
+
+# ====================================================================== dashboard
+def _pct(a, b):
+    return round(abs(a - b) / b * 100, 1) if b else 0.0
+
+
+# Dashboard KPI cards: category -> event filter (also used by the Events page "ek" filter).
+KPI_Q = {
+    "blk": Q(blocked=True, ev__in=["waf_sqli", "waf_web", "traffic_spike", "ips_alert", "fw_deny", "port_scan"]) | Q(ev__in=["fw_deny", "waf_block"]),
+    "mal": Q(ev__in=["malware_detect", "file_encrypt"]),
+    "sus": Q(ev__in=["login_failed", "login_anomaly"]),
+}
+KPI_Q["atk"] = Q(ev__in=["waf_sqli", "waf_web", "traffic_spike", "svc_down"])  # "Attacks Over Time" chart
+KPI_NAME = {"blk": "Blocked attacks", "mal": "Malware", "sus": "Suspicious logins", "atk": "Web & DDoS attacks"}
+KPI_META = [
+    ("blk", "Blocked Attacks", "--low", "events",
+     "Events blocked by the firewall, WAF or IPS in the last 7 days. Change compares the last 24 h with the 24 h before."),
+    ("mal", "Malware Detected", "--crit", "events",
+     "Malware and file-encryption (ransomware) detections in the last 7 days. Change compares the last 24 h with the 24 h before."),
+    ("vul", "Vulnerabilities Found", "--high", "vuln",
+     "Vulnerabilities still open (not yet patched). Change compares new findings in the last 24 h with the 24 h before."),
+    ("sus", "Suspicious Logins", "--med", "events",
+     "Failed and anomalous logins in the last 7 days. Change compares the last 24 h with the 24 h before."),
+]
+
+
+def dashboard(request):
+    n = timezone.now()
+    d7 = n - timedelta(days=7)
+    midnight = timezone.localtime(n).replace(hour=0, minute=0, second=0, microsecond=0)
+    ev = SecurityEvent.objects
+    kpis = []
+    for k, title, color, href_tab, tip in KPI_META:
+        if k == "vul":
+            base_qs, tf = Vulnerability.objects.all(), "found_at"
+            total = base_qs.filter(status__lt=2).count()
+            foot = "open now"
+        else:
+            base_qs, tf = ev.filter(KPI_Q[k]), "t"
+            total = base_qs.filter(t__gte=d7, t__lte=n).count()
+            foot = "7 days"
+        qs = base_qs.filter(**{tf + "__lte": n})
+        today = qs.filter(**{tf + "__gte": midnight}).count()
+        last = qs.filter(**{tf + "__gte": n - timedelta(days=1)}).count()
+        prev = qs.filter(**{tf + "__gte": n - timedelta(days=2), tf + "__lt": n - timedelta(days=1)}).count()
+        edges = [d7 + timedelta(hours=14 * i) for i in range(13)]
+        sp = [qs.filter(**{tf + "__gte": edges[i], tf + "__lt": edges[i + 1]}).count() for i in range(12)]
+        href = None
+        if rbac.can_read(request.user, rbac.TAB_RES[href_tab]):
+            href = reverse(href_tab) + (f"?ek={k}" if href_tab == "events" else "")
+        kpis.append({"title": title, "v": total, "delta": f"{_pct(last, prev)}%", "up": last >= prev, "color": color,
+                     "today": today, "foot": foot, "href": href, "tip": tip,
+                     "spark": CH.spark(sp if any(sp) else [0, 0], color)})
+    # attacks over time (42 x 4h)
+    A24, AL, AD = [], [], []
+    can_ev = rbac.can_read(request.user, "SIEM")
+    for i in range(41, -1, -1):
+        s, e = n - timedelta(hours=4 * (i + 1)), n - timedelta(hours=4 * i)
+        ls, le = timezone.localtime(s), timezone.localtime(e)
+        AD.append({"title": f"{ls:%a %d/%m %H:%M} – {le:%H:%M}",
+                   "href": f"{reverse('events')}?ek=atk&t0={int(s.timestamp())}&t1={int(e.timestamp())}" if can_ev else None})
+        c = Cnt(ev.filter(t__gte=s, t__lt=e, ev__in=["waf_sqli", "waf_web", "traffic_spike", "svc_down"]).values_list("ev", flat=True))
+        A24.append({"sql": c["waf_sqli"], "xss": c["waf_web"], "ddos": c["traffic_spike"] + c["svc_down"]})
+        AL.append(timezone.localtime(e).strftime("%d/%m"))
+    AK = [["sql", "SQL Injection", "--ac"], ["xss", "XSS", "--crit"], ["ddos", "DDoS", "--color-accent"]]
+    # top threat sources
+    ext = ev.filter(t__gte=d7, t__lte=n).exclude(cc__in=["ID", "XX", ""])
+    cc = list(ext.order_by().values("cc").annotate(c=Count("id")).order_by("-c")[:5])
+    tot = ext.count() or 1  # share of ALL external (non-Indonesian) events, not just the top 5
+    can_ev = rbac.can_read(request.user, "SIEM")
+    w7 = f"&t0={int(d7.timestamp())}&t1={int(n.timestamp())}"
+    sources = [{"cc": x["cc"], "name": C.CC_NAME.get(x["cc"], x["cc"]), "c": x["c"], "p": round(x["c"] / tot * 100),
+                "href": f"{reverse('events')}?cc={x['cc']}{w7}" if can_ev else None} for x in cc]
+    pmax = max([s["p"] for s in sources] + [1])
+    for s in sources:
+        s["heat"] = CH.heat(s["p"] / pmax * 40)  # bar length relative to the top country
+    map_src = [(CH.CC_POS.get(s["cc"], (30, 12)), s) for s in sources]
+    # total security events (blocked vs not blocked), last 7 days
+    e7 = ev.filter(t__gte=d7, t__lte=n)
+    ev_tot = e7.count()
+    ev_blk = e7.filter(blocked=True).count()
+    ev_ok = ev_tot - ev_blk
+    can_ev = rbac.can_read(request.user, "SIEM")
+    w7e = f"&t0={int(d7.timestamp())}&t1={int(n.timestamp())}"
+    pb = round(ev_blk / ev_tot * 100) if ev_tot else 0
+    ev_parts = [["Blocked", pb, "--ok", f"{reverse('events')}?eb=1{w7e}" if can_ev else None, f"{ev_blk:,}"],
+                ["Not blocked", 100 - pb if ev_tot else 0, "--high", f"{reverse('events')}?eb=0{w7e}" if can_ev else None, f"{ev_ok:,}"]]
+    e_last = ev.filter(t__gte=n - timedelta(days=1), t__lte=n).count()
+    e_prev = ev.filter(t__gte=n - timedelta(days=2), t__lt=n - timedelta(days=1)).count()
+    # severity / overview
+    can_al = rbac.can_read(request.user, "Alert")
+    al24 = list(Alert.objects.filter(t__gte=n - timedelta(hours=24)).values_list("severity", "t"))
+    prev24 = Alert.objects.filter(t__gte=n - timedelta(hours=48), t__lt=n - timedelta(hours=24)).count()
+    S = Cnt(s for s, _ in al24)
+    T = len(al24)
+    sev = [[k, round(S[k] / T * 100) if T else 0, LC[k], f"{reverse('alerts')}?fs={k}&fh=24" if can_al else None, S[k]]
+           for k in ["Critical", "High", "Medium", "Low"]]
+    hrs, HD = [], []
+    for i in range(23, -1, -1):
+        s, e = n - timedelta(hours=i + 1), n - timedelta(hours=i)
+        inside = [sv for sv, t in al24 if s <= t < e]
+        hrs.append({"t": len(inside), "l": f"{timezone.localtime(e).hour}:00"})
+        hc = Cnt(inside)
+        HD.append({"title": f"{timezone.localtime(s):%a %d/%m %H:%M} – {timezone.localtime(e):%H:%M}", "total": len(inside),
+                   "items": [[k, LC[k], hc[k]] for k in ["Critical", "High", "Medium", "Low"]],
+                   "href": f"{reverse('alerts')}?t0={int(s.timestamp())}&t1={int(e.timestamp())}" if can_al else None})
+    top = sorted(Alert.objects.exclude(status="Resolved")[:200], key=lambda a: (SEV_ORDER[a.severity], -a.t.timestamp()))[:5]
+    for a in top:
+        m = max(0, round((n - a.t).total_seconds() / 60))
+        a.age = "new" if m < 1 else f"{m} min"
+    # active vulnerabilities per day
+    V7, VL = [], []
+    vulns = list(Vulnerability.objects.all())
+    for j in range(6, -1, -1):
+        end = n - timedelta(days=j)
+        op = [v for v in vulns if v.found_at <= end and (v.patched_at is None or v.patched_at > end)]
+        V7.append({"h": sum(1 for v in op if v.cvss >= 7), "m": sum(1 for v in op if 4 <= v.cvss < 7), "lo": sum(1 for v in op if v.cvss < 4)})
+        VL.append(timezone.localtime(end).strftime("%d/%m"))
+    VK = [["h", "High", "--crit"], ["m", "Medium", "--high"], ["lo", "Low", "--med"]]
+    return page(request, "dashboard",
+                kpis=kpis, attacks=CH.stack_chart(A24, AK, AL, 6, True, details=AD), attacks_lg=CH.legend(AK + [["t", "Trend", "--ok"]]),
+                sources=sources, map=CH.map_svg(map_src), sev_dn=CH.dn(sev, T, "Total"),
+                ev_dn=CH.dn(ev_parts, f"{ev_tot:,}", "Events"), ev_today=ev.filter(t__gte=midnight, t__lte=n).count(),
+                ev_up=e_last >= e_prev, ev_pct=round(_pct(e_last, e_prev)), total24=T,
+                overview_up=prev24 <= T, overview_pct=round(_pct(T, prev24)), overview=CH.line_chart(hrs, [["t", "Total", "--crit"]], [h["l"] for h in hrs], 4, details=HD),
+                top_alerts=top, vuln_chart=CH.stack_chart(V7, VK, VL, 1), vuln_lg=CH.legend(VK), vnow=V7[-1],
+                latest=Alert.objects.all()[:5])
+
+
+# ====================================================================== security flow
+def flow(request):
+    s = stat()
+    evn, fired, ev_total = Counter.val("evn"), Counter.val("fired"), SecurityEvent.objects.count()
+    inc_all = Incident.objects.all()
+    nalerts = Alert.objects.count()
+    stages = [
+        ("events", "Security Events", "Logs arrive from simulation or devices", f"{ev_total:,}", f"{s['e60']} events/min · {evn:,} new events this session"),
+        ("engine", "Smart Detection Engine", "Analysis using detection rules", f"{s['on']}/10 rule", f"{Counter.val('eval'):,} evaluations · {fired:,} alerts triggered"),
+        ("alerts", "Security Alerts", "Alert + rule ID + MITRE context", s["open"], f"{s['hc']} High/Critical · MTTD {mttd_txt(s['mttd'])}"),
+        ("cases", "Security Incidents", "Investigation and incident handling", s["act"], f"{s['br']} SLA missed · {inc_all.filter(auto=True).count()} created automatically"),
+        ("resp", "Response Center", "Recommendations, approvals, and actions", s["pend"], f"awaiting approval · {s['exe']} executed"),
+        ("verify", "Verification & Reporting", "Verification, recovery, and reporting", s["ver"], f"verified · {s['vf']} failed · {inc_all.filter(stage=5).count()} final report"),
+    ]
+    tr = [f"events analyzed by {s['on']} rules", f"1 alert per {round(evn / fired) if fired else '—'} events",
+          f"High/Critical alerts become incidents ({round(s['inc'] / nalerts * 100) if nalerts else 0}% alert)",
+          f"{ResponseAction.objects.count()} actions recommended", f"actions auto-verified ({C.VERIFY_SECONDS} s)"]
+    steps = [{"key": x[0], "h": x[1], "d": x[2], "v": x[3], "s": x[4], "no": i + 1, "tr": tr[i - 1] if i else None} for i, x in enumerate(stages)]
+    a = Alert.objects.filter(incident__isnull=False).exclude(ev_ids=[]).first() or Alert.objects.first()
+    trail = None
+    if a:
+        ra = list(a.actions.all())
+        e0 = SecurityEvent.objects.filter(code__in=a.ev_ids).order_by("t").last()
+        M = C.ATK[a.method] if a.method is not None else None
+        trail = {"a": a, "M": M, "ra": ra, "i": a.incident, "e0": e0, "stages": " · ".join(x.status for x in ra),
+                 "verified": any(x.status == "Verified" for x in ra), "ist": C.IST[a.incident.stage] if a.incident else ""}
+    return page(request, "flow", steps=steps, trail=trail, std=C.STD)
+
+
+# ====================================================================== security events
+def events(request):
+    n = timezone.now()
+    q, src, sv = request.GET.get("eq", ""), request.GET.get("es", ""), request.GET.get("et", "")
+    qs = SecurityEvent.objects.filter(t__lte=n)
+    if src:
+        qs = qs.filter(src=src)
+    if sv:
+        qs = qs.filter(sev=sv)
+    eb = request.GET.get("eb", "")
+    if eb in ("0", "1"):
+        qs = qs.filter(blocked=eb == "1")
+    else:
+        eb = ""
+    cc = request.GET.get("cc", "").upper()[:2]
+    if cc:
+        qs = qs.filter(cc=cc)
+    ek = request.GET.get("ek", "")
+    if ek in KPI_Q:
+        qs = qs.filter(KPI_Q[ek])
+    rng = None
+    try:
+        a, b = (datetime.fromtimestamp(int(request.GET[x]), tz=timezone.get_current_timezone()) for x in ("t0", "t1"))
+        qs = qs.filter(t__gte=a, t__lt=b)
+        rng = f"{timezone.localtime(a):%a %d/%m %H:%M} – {timezone.localtime(b):%H:%M}"
+    except (KeyError, ValueError, OverflowError, OSError):
+        pass
+    if q:
+        qs = qs.filter(Q(msg__icontains=q) | Q(ip__icontains=q) | Q(user__icontains=q) | Q(host__icontains=q) | Q(ev__icontains=q))
+    rows = list(qs[:30])
+    linked = {}
+    for a in Alert.objects.exclude(ev_ids=[]).only("code", "rule", "ev_ids")[:400]:
+        for i in a.ev_ids:
+            linked[i] = a
+    for e in rows:
+        e.alert = linked.get(e.code)
+    recent = list(SecurityEvent.objects.filter(t__gt=n - timedelta(seconds=300), t__lte=n).values_list("t", flat=True))
+    b = [{"v": sum(1 for t in recent if n - timedelta(seconds=(i + 1) * 10) < t <= n - timedelta(seconds=i * 10))} for i in range(29, -1, -1)]
+    srcs = sorted(SecurityEvent.objects.order_by().values_list("src", flat=True).distinct())
+    ccs = sorted(((c, C.CC_NAME.get(c, c)) for c in SecurityEvent.objects.order_by().exclude(cc="").values_list("cc", flat=True).distinct()),
+                 key=lambda x: x[1])
+    total = SecurityEvent.objects.filter(t__lte=n).count()
+    ctx = dict(rows=rows, shown=qs.count(), total=total, srcs=srcs, eq=q, es=src, et=sv, ek=ek, rng=rng, cc=cc, cc_name=C.CC_NAME.get(cc, cc), ccs=ccs, eb=eb, kpi_names=KPI_NAME.items(),
+               chart=CH.line_chart(b, [["v", "Event", "--ac"]], [f"{(i - 29) * 10}s" for i in range(30)], 6),
+               e60=SecurityEvent.objects.filter(t__gt=n - timedelta(minutes=1), t__lte=n).count(),
+               linked=len(linked), denied=SecurityEvent.objects.filter(blocked=True).count())
+    if request.GET.get("partial"):
+        return render(request, "soc/components/event_rows.html", ctx)
+    return page(request, "events", **ctx)
+
+
+# ====================================================================== detection engine
+def engine(request):
+    s = stat()
+    rsel = int(request.GET.get("r", 0)) % 10
+    rules = {r.idx: r for r in DetectionRule.objects.all()}
+    rows = [{"i": i, "M": M, "r": rules.get(i)} for i, M in enumerate(C.ATK)]
+    M = C.ATK[rsel]
+    la = Alert.objects.filter(method=rsel).first()
+    return page(request, "engine", s=s, rows=rows, rsel=rsel, M=M, cur=la.severity if la else "", pipeline=C.ENGINE_PIPELINE,
+                evals=Counter.val("eval"), fired=Counter.val("fired"), mttd=mttd_txt(s["mttd"]), levels=C.SEVN,
+                rules_on=f"{s['on']}/10", rules_color="--high" if s["on"] < 10 else "--low")
+
+
+# ====================================================================== threat incident
+def threat(request):
+    tsel = int(request.GET.get("t", 0)) % 10
+    rows = []
+    for i, M in enumerate(C.ATK):
+        sevs = list(Alert.objects.filter(method=i).values_list("severity", flat=True))
+        top = max(sevs, key=lambda s: SEV_RANK[s]) if sevs else None
+        rows.append({"i": i, "no": i + 1, "M": M, "n": len(sevs), "top": top})
+    M = C.ATK[tsel]
+    mapping = [("MITRE ATT&CK", f"{M['mtd']} {M['mn']}"), ("OWASP Top 10", M["ow"]), ("ISO 27001:2022", "Annex " + M["iso"]),
+               ("NIST CSF 2.0", M["nist"]), ("CIS Controls v8", M["cis"])]
+    return page(request, "threat", policy=C.THREAT_POLICY, rows=rows, tsel=tsel, M=M, no=tsel + 1, mapping=mapping, levels=C.SEVN)
+
+
+# ====================================================================== alerts
+def alerts(request):
+    fq, fs, ft = request.GET.get("fq", ""), request.GET.get("fs", ""), request.GET.get("ft", "")
+    qs = Alert.objects.select_related("incident")
+    if fs:
+        qs = qs.filter(severity=fs)
+    if ft:
+        qs = qs.filter(status=ft)
+    arng = None
+    try:
+        a0, a1 = (datetime.fromtimestamp(int(request.GET[x]), tz=timezone.get_current_timezone()) for x in ("t0", "t1"))
+        qs = qs.filter(t__gte=a0, t__lt=a1)
+        arng = f"{timezone.localtime(a0):%a %d/%m %H:%M} – {timezone.localtime(a1):%H:%M}"
+    except (KeyError, ValueError, OverflowError, OSError):
+        pass
+    fta = request.GET.get("fta", "")
+    if fta:
+        qs = qs.filter(tactic=fta)
+    fh = request.GET.get("fh", "")
+    if fh.isdigit() and 0 < int(fh) <= 24 * 30:
+        qs = qs.filter(t__gte=timezone.now() - timedelta(hours=int(fh)))
+    else:
+        fh = ""
+    if fq:
+        qs = qs.filter(Q(code__icontains=fq) | Q(title__icontains=fq) | Q(severity__icontains=fq) | Q(tactic__icontains=fq) |
+                       Q(technique__icontains=fq) | Q(ip__icontains=fq) | Q(asset__icontains=fq) | Q(rule__icontains=fq))
+    pg = Paginator(qs, 25).get_page(request.GET.get("page"))
+    sel = request.GET.get("sel")
+    a = Alert.objects.filter(code=sel).select_related("incident").first() if sel else None
+    det = None
+    if a:
+        if not a.read:
+            a.read = True
+            a.save(update_fields=["read"])
+        ra = list(a.actions.all())
+        det = {"a": a, "M": C.ATK[a.method] if a.method is not None else None, "ra": len(ra),
+               "rv": sum(1 for x in ra if x.status == "Verified"), "ev3": ", ".join(a.ev_ids[:3]) + ("…" if a.evn > 3 else "")}
+    ctx = dict(page_obj=pg, total=Alert.objects.count(), shown=pg.paginator.count, fq=fq, fs=fs, ft=ft, fh=fh, arng=arng, fta=fta,
+               tactics=sorted(Alert.objects.order_by().values_list("tactic", flat=True).distinct()), det=det, sel=sel,
+               sevs=["Critical", "High", "Medium", "Low"], statuses=Alert.STATUSES, qs_base=_qs(request, drop=["page"]))
+    if request.GET.get("partial"):
+        return render(request, "soc/components/alert_block.html", ctx)
+    return page(request, "alerts", **ctx)
+
+
+def _qs(request, drop=()):
+    q = request.GET.copy()
+    for k in list(drop) + ["partial"]:
+        q.pop(k, None)
+    return q.urlencode()
+
+
+# ====================================================================== incidents
+def _inc_row(i, n):
+    d = E.dues(i)
+    i.d = d
+    return i
+
+
+def cases(request):
+    n = timezone.now()
+    ifs = request.GET.get("ifs", "active")
+    allinc = list(Incident.objects.all().prefetch_related("tasks"))
+    act = [i for i in allinc if i.stage < 5]
+    cr = sum(1 for i in act if i.sev == "Critical")
+    br = sum(1 for i in act if (not i.ack and n > E.dues(i)["r"]) or n > E.dues(i)["s"])
+    ak = [i for i in allinc if i.ack]
+    cl = [i for i in allinc if i.stage == 5]
+    ma = sum(((i.ack - i.created) for i in ak), timedelta()) / len(ak) if ak else None
+    mr = sum(((i.closed - i.created) for i in cl), timedelta()) / len(cl) if cl else None
+    lst = [i for i in allinc if ifs == "all" or (i.stage == 5 if ifs == "closed" else i.stage < 5)]
+    acnt = dict(Alert.objects.filter(incident__isnull=False).order_by().values_list("incident").annotate(c=Count("id")))
+    for i in lst:
+        i.d = E.dues(i)
+        i.n_alerts = acnt.get(i.pk, 0)
+        i.steps = [k <= i.stage for k in range(6)]
+        i.phase = C.IST[i.stage]
+        i.dur = E.fm(i.closed - i.created) if i.stage == 5 and i.closed else None
+        if i.ack:
+            i.ack_ok, i.ack_txt = (i.ack - i.created) <= i.d["rt"], E.fm(i.ack - i.created)
+        if i.closed:
+            i.res_ok, i.res_txt = (i.closed - i.created) <= i.d["st"], E.fm(i.closed - i.created)
+    sel = request.GET.get("i") or "INC-5001"
+    cur = next((i for i in allinc if i.code == sel), None) or (allinc[0] if allinc else None)
+    det = _inc_detail(cur) if cur else None
+    feed = []
+    for i in allinc:
+        for e in i.timeline.all()[:6]:
+            feed.append((i, e))
+    feed.sort(key=lambda x: x[1].t, reverse=True)
+    return page(request, "cases", ifs=ifs, lst=lst, act=len(act), cr=cr, br=br,
+                mtta=(E.fm(ma) if ma else "—") + " / " + (E.fm(mr) if mr else "—"), cur=cur, det=det, feed=feed[:9],
+                audit=AuditLog.objects.all()[:10], sevn_rev=list(reversed(C.SEVN)))
+
+
+def _inc_detail(i):
+    d = C.SLAD[i.sev]
+    tasks = list(i.tasks.all())
+    dn = sum(1 for t in tasks if t.done)
+    pct = round(dn / len(tasks) * 100) if tasks else 0
+    cl = i.stage == 5
+    hosts = {h.name: h for h in Host.objects.all()}
+    bl = set(BlockedIP.objects.values_list("ip", flat=True))
+    assets = [{"k": k, "name": a, "iso": hosts.get(a) and hosts[a].isolated} for k, a in enumerate(i.assets)]
+    iocs = [{"k": k, "t": o["t"], "v": o["v"], "ip": o["t"] == "IP", "bl": o["t"] == "IP" and o["v"] in bl} for k, o in enumerate(i.iocs)]
+    phases = []
+    for p, s in enumerate(C.IST[:5]):
+        phases.append({"name": s, "cur": p == i.stage, "tasks": [t for t in tasks if t.phase == p]})
+    ra = list(i.actions.all())
+    dues = E.dues(i)
+    resp_sla = None
+    if i.ack:
+        t = i.ack - i.created
+        resp_sla = {"ok": t <= dues["rt"], "txt": E.fm(t)}
+    res_sla = None
+    if cl and i.closed:
+        t = i.closed - i.created
+        res_sla = {"ok": t <= dues["st"], "txt": E.fm(t)}
+    return {"i": i, "cl": cl, "stz": [{"name": s, "k": k, "dn": k < i.stage, "cur": k == i.stage} for k, s in enumerate(C.IST)],
+            "next": C.IST[i.stage + 1] if i.stage < 5 else None, "owners": C.OWN, "sevn": C.SEVN, "dues": dues,
+            "resp_sla": resp_sla, "res_sla": res_sla, "dur": E.fm(i.closed - i.created) if cl and i.closed else None,
+            "r_lim": E.fmin(d[0]), "s_lim": E.fmin(d[1]), "dn": dn, "nt": len(tasks), "pct": pct,
+            "timeline": i.timeline.all()[:40], "phases": phases, "assets": assets, "iocs": iocs,
+            "alerts": i.alerts.all()[:6], "ra": len(ra), "ra_pend": sum(1 for x in ra if x.status == "Awaiting approval"),
+            "ra_ver": sum(1 for x in ra if x.status == "Verified"), "rc": C.RC}
+
+
+# ====================================================================== response center
+RK = {"Awaiting approval": 0, "Recommended": 1, "Approved": 2, "Executed": 3, "Verification failed": 4, "Verified": 5, "Rejected": 6}
+
+
+def resp(request):
+    s = stat()
+    role = "SOC Lead" if rbac.role_of(request.user)[1] else rbac.role_of(request.user)[0]
+    lst = sorted(ResponseAction.objects.select_related("incident", "alert")[:300], key=lambda x: (RK.get(x.status, 9), -x.t.timestamp()))[:40]
+    for x in lst:
+        x.rid = C.ATK[x.method]["rid"]
+        x.vdue = x.executed_at + timedelta(seconds=C.VERIFY_SECONDS) if x.executed_at else None
+    return page(request, "resp", s=s, role=role, lst=lst, rauto=Setting.get("rauto", True), grace=C.GRACE_SECONDS,
+                grace_td=timedelta(seconds=C.GRACE_SECONDS), vms_td=timedelta(seconds=C.VERIFY_SECONDS))
+
+
+# ====================================================================== verification & reporting
+def verify(request):
+    s = stat()
+    exd = ["Executed", "Verified", "Verification failed"]
+    lst = list(ResponseAction.objects.filter(status__in=exd).order_by("-t")[:25])
+    for x in lst:
+        x.vdue = x.executed_at + timedelta(seconds=C.VERIFY_SECONDS) if x.executed_at else None
+    incs = list(Incident.objects.all().prefetch_related("tasks", "actions"))
+    rows = []
+    for i in incs:
+        ra = list(i.actions.all())
+        rec = [t for t in i.tasks.all() if t.phase == 3]
+        rd = sum(1 for t in rec if t.done)
+        ready = i.stage < 5 and ra and not any(x.status in ("Executed", "Verification failed", "Awaiting approval") for x in ra) and rd == len(rec) and i.pir
+        rows.append({"i": i, "phase": C.IST[i.stage], "v": sum(1 for x in ra if x.status == "Verified"), "nra": len(ra), "rd": rd, "nrec": len(rec),
+                     "state": "Already closed" if i.stage == 5 else "Ready" if ready else "Not yet", "ok": i.stage == 5 or bool(ready)})
+    ak = [i for i in incs if i.ack]
+    cl = [i for i in incs if i.stage == 5 and i.closed]
+    ma = sum(((i.ack - i.created) for i in ak), timedelta()) / len(ak) if ak else None
+    mr = sum(((i.closed - i.created) for i in cl), timedelta()) / len(cl) if cl else None
+    cov = Alert.objects.filter(method__isnull=False).order_by().values("method").distinct().count()
+    done = s["ver"] + s["vf"]
+    rep = request.GET.get("rep") or (incs[0].code if incs else None)
+    report = _report(next((i for i in incs if i.code == rep), None)) if request.GET.get("on") else None
+    return page(request, "verify", s=s, lst=lst, rows=rows, mtta=E.fm(ma) if ma else "—", mttr=E.fm(mr) if mr else "—",
+                mttd=mttd_txt(s["mttd"]), cov=cov, rate=f"{round(s['ver'] / done * 100)}%" if done else "—", incs=incs, rep=rep,
+                report=report, awaiting=ResponseAction.objects.filter(status="Executed").count(), vms=C.VERIFY_SECONDS,
+                vms_td=timedelta(seconds=C.VERIFY_SECONDS))
+
+
+def _report(i):
+    if not i:
+        return None
+    n = timezone.now()
+    al = list(i.alerts.all())
+    a0 = al[0] if al else None
+    ev0 = list(SecurityEvent.objects.filter(code__in=a0.ev_ids).order_by("t"))[-4:] if a0 and a0.ev_ids else []
+    tl = list(reversed(list(i.timeline.all())))[-12:]
+    mapping = [("MITRE", a0.technique), ("OWASP", a0.owasp), ("ISO 27001", "Annex " + a0.iso), ("NIST CSF", a0.nist), ("CIS", a0.cis)] if a0 else []
+    fin = i.stage == 5
+    return {"i": i, "fin": fin, "phase": C.IST[i.stage], "dur": E.fm((i.closed if fin and i.closed else n) - i.created),
+            "alerts": al, "ev0": " | ".join(e.msg for e in ev0), "tl": tl, "ra": list(i.actions.all()), "mapping": mapping}
+
+
+# ====================================================================== IAM
+def iam(request):
+    users = list(SocUser.objects.all())
+    nonsvc = [u for u in users if not u.is_service]
+    cov = round(sum(1 for u in nonsvc if u.mfa != "Inactive") / len(nonsvc) * 100) if nonsvc else 100
+    exc = sum(len(u.excess) for u in users)
+    z = Setting.get("zt", {})
+    pol = [{"k": p[0], "t": p[1], "d": p[2], "on": z.get(p[0], False)} for p in C.PL]
+    n = timezone.now()
+    for u in users:
+        m = round((n - u.last_login).total_seconds() / 60)
+        u.ago = f"{m} min" if m < 60 else f"{m // 60} h"
+    zq = request.session.get("ztq", {"u": "u2", "r": "Firewall", "l": "ok", "d": "ok"})
+    perm = [{"role": r, "cells": [{"v": v, "c": "pw" if v == "RW" else "pr" if v == "R" else "pn"} for v in C.PERM[r]]} for r in C.ROLES]
+    # real APSOVIA sign-in accounts
+    from django.contrib.auth.models import User
+    from soc.auth import profile
+    from soc.models import LoginSession
+    accts = list(User.objects.order_by("username"))
+    live = Cnt(LoginSession.objects.values_list("user_id", flat=True))
+    for a in accts:
+        a.p = profile(a)
+        a.role, a.lead = rbac.role_of(a)
+        a.nsess = live[a.pk]
+        a.mfa_need = (z.get("mfaAll") or (z.get("mfaAdm") and a.role == "Admin"))
+    act_accts = [a for a in accts if a.is_active]
+    acov = round(sum(1 for a in act_accts if a.p.mfa_enabled) / len(act_accts) * 100) if act_accts else 100
+    return page(request, "iam", users=users, cov=acov, dcov=cov, exc=exc, admins=sum(1 for a in act_accts if a.role == "Admin"),
+                accts=accts, roles=[r for r, _ in Profile.ROLES], lsess=LoginSession.objects.select_related("user"),
+                me=request.user.pk, new_acct=request.session.pop("new_acct", None),
+                resets=__import__("soc.models", fromlist=["PasswordResetRequest"]).PasswordResetRequest.objects.select_related("user"),
+                sess=UserSession.objects.select_related("user"), pol=pol, zq=zq, zres=request.session.get("ztres"),
+                res=C.RES, perm=perm)
+
+
+def zt_eval(q):
+    u = SocUser.objects.get(uid=q["u"])
+    z = Setting.get("zt", {})
+    p = C.PERM[u.role][C.RES.index(q["r"])]
+    ex = q["r"] in u.excess
+    w = []
+    if u.status != "Active":
+        return {"d": "Deny", "w": ["Account suspended"]}
+    if p == "—" and not ex:
+        return {"d": "Deny", "w": [f"Role {u.role} has no access to {q['r']} (least privilege)"]}
+    if p == "—":
+        w.append("Access comes only from excess privileges, review required")
+    if z.get("dev") and q["d"] == "bad":
+        return {"d": "Deny", "w": ["Non-compliant device (without encryption or endpoint protection)"]}
+    if z.get("geo") and q["l"] == "risk":
+        return {"d": "Deny", "w": ["Location outside trusted countries"]}
+    need = (z.get("mfaAll") and not u.is_service) or (z.get("mfaAdm") and u.role == "Admin")
+    if need and u.mfa == "Inactive":
+        return {"d": "Step-up", "w": ["MFA required but not enrolled: direct to MFA enrollment"]}
+    w.insert(0, "Identity, device, and location verified")
+    w.append("Effective privileges: " + ("additional privileges" if p == "—" else p))
+    return {"d": "Allow", "w": w}
+
+
+# ====================================================================== firewall
+def fw(request):
+    n = timezone.now()
+    rules = list(FirewallRule.objects.all())
+    sigs = list(IpsSignature.objects.all())
+    dd = Setting.get("ddos", {"on": False})
+    ddt = datetime.fromisoformat(dd["t"]) if dd.get("on") and dd.get("t") else None
+    FWT = []
+    for i in range(23, -1, -1):
+        s, e = n - timedelta(hours=i + 1), n - timedelta(hours=i)
+        c = SecurityEvent.objects.filter(t__gte=s, t__lt=e)
+        tot = c.count()
+        blk = c.filter(Q(blocked=True) | Q(ev="fw_deny")).count()
+        b = 380 + round(120 * __import__("math").sin(i / 4))  # baseline Mbps + measured event volume
+        FWT.append({"l": f"{timezone.localtime(e).hour}:00", "in": b + tot, "out": round(b * .45) + tot // 3, "blk": 12 + blk})
+    if dd.get("on"):
+        FWT[-1]["in"] += 620
+        FWT[-1]["blk"] += 540
+    keys = [["in", "Inbound", "--ac"], ["out", "Outbound", "--low"], ["blk", "Blocked", "--crit"]]
+    return page(request, "fw", rules=rules, sigs=sigs, active=sum(1 for r in rules if r.enabled),
+                denied=sum(r.hits for r in rules if r.action == "Deny"), prevented=sum(s.hits for s in sigs if s.action == "Block"),
+                dd_on=dd.get("on"), dd_for=E.fm(n - ddt) if ddt else "", chart=CH.line_chart(FWT, keys, [x["l"] for x in FWT], 4),
+                lg=CH.legend(keys), nbl=BlockedIP.objects.count(), last_id=rules[-1].id if rules else None)
+
+
+# ====================================================================== DLP
+DLP_SAMPLE = ("Name: Budi Santoso\nNational ID: 3578012345670001\nCard: 4111 1111 1111 1111\n"
+              "Email: budi@example.com, ani@example.com, rudi@example.com\napi_key=sk_live_abcdef1234567890\nThis document is Confidential.")
+
+
+def luhn(s):
+    tot, d = 0, False
+    for ch in reversed(s):
+        x = int(ch)
+        if d:
+            x *= 2
+            if x > 9:
+                x -= 9
+        tot += x
+        d = not d
+    return tot % 10 == 0
+
+
+def mask(s):
+    return re.sub(r"\d(?=(?:\D*\d){4})", "•", s)
+
+
+def dlp_scan(t, ch):
+    f, nik, cc = [], [], []
+    for m in re.finditer(r"\b\d(?:[ -]?\d){12,18}\b", t):
+        dg = re.sub(r"\D", "", m.group(0))
+        if luhn(dg) and len(dg) >= 13:
+            cc.append(m.group(0))
+        elif len(dg) == 16:
+            nik.append(m.group(0))
+    if nik:
+        f.append({"id": "nik", "l": "NIK", "n": len(nik), "s": nik[0]})
+    if cc:
+        f.append({"id": "cc", "l": "Payment card", "n": len(cc), "s": cc[0]})
+    k = re.findall(r"(AKIA[0-9A-Z]{16}|api[_-]?key\s*[=:]\s*\S{8,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)", t, re.I)
+    if k:
+        f.append({"id": "key", "l": "Credentials/API key", "n": len(k), "s": k[0]})
+    em = re.findall(r"[\w.+-]+@[\w-]+\.[\w.]+", t)
+    if len(em) >= 3:
+        f.append({"id": "mail", "l": "Bulk email", "n": len(em), "s": em[0]})
+    if re.search(r"confidential|rahasia", t, re.I):
+        f.append({"id": "conf", "l": "Label Confidential", "n": 1, "s": "Confidential"})
+    rank, best, r = {"Block": 3, "Encrypt": 2, "Alert": 1}, "Allow", 0
+    pols = {p.pid: p for p in DlpPolicy.objects.all()}
+    for x in f:
+        p = pols.get(x["id"])
+        x["act"] = "Allow"
+        if p and p.enabled and p.action != "Off" and ch in p.channels:
+            x["act"] = p.action
+            DlpPolicy.objects.filter(pk=p.pk).update(hits=p.hits + 1)
+            if rank[p.action] > r:
+                r, best = rank[p.action], p.action
+        x["sm"] = mask(x["s"])
+    return {"f": f, "d": best, "ch": ch, "mk": mask(t)}
+
+
+def dlp(request):
+    encs = list(EncryptedAsset.objects.all())
+    pols = list(DlpPolicy.objects.all())
+    incs = DlpIncident.objects.all()[:20]
+    return page(request, "dlp", encs=encs, pols=pols, incs=incs, due=sum(1 for e in encs if e.age > 90),
+                blk=DlpIncident.objects.filter(action="Block").count(), active_pol=sum(1 for p in pols if p.enabled and p.action != "Off"),
+                text=request.session.get("dlp_text", DLP_SAMPLE), ch=request.session.get("dlp_ch", "Email"),
+                res=request.session.get("dlp_res"), channels=["Email", "Cloud", "USB", "Print"])
+
+
+# ====================================================================== SIEM
+def correlate():
+    n = timezone.now()
+    logs = list(SecurityEvent.objects.filter(t__gte=n - timedelta(hours=4), t__lte=n, blocked=False))
+    o, B = [], {}
+    for l in logs:
+        if l.ip:
+            B.setdefault(l.ip, []).append(l)
+    for ip, a in B.items():
+        a.sort(key=lambda x: x.t)
+        f = [l for l in a if l.ev == "login_failed"]
+        ok = [l for l in a if l.ev == "login_success" and f and l.t > f[-1].t]
+        if len(f) >= 5 and ok:
+            o.append({"r": "Brute force followed by a successful login", "e": f"{ip} → account {ok[0].user}", "n": len(f) + 1, "sv": "Critical", "tc": "T1110", "t": ok[0].t})
+        P = {l.port for l in a if l.ev == "fw_deny"}
+        ex = [l for l in a if l.ev == "ips_alert"]
+        if len(P) >= 10 and ex:
+            o.append({"r": "Port scan followed by exploitation", "e": f"{ip} ({len(P)} ports)", "n": len(P) + len(ex), "sv": "High", "tc": "T1046 → T1190", "t": ex[0].t})
+    BU = {}
+    for l in logs:
+        if l.ev == "login_success" and l.user:
+            BU.setdefault(l.user, []).append(l)
+    for u, a in BU.items():
+        a.sort(key=lambda x: x.t)
+        for i in range(1, len(a)):
+            if a[i].cc != a[i - 1].cc and (a[i].t - a[i - 1].t).total_seconds() < 3600:
+                o.append({"r": "Impossible travel", "e": f"{u}: {a[i - 1].cc} → {a[i].cc}", "n": 2, "sv": "High", "tc": "T1078", "t": a[i].t})
+                break
+    return sorted(o, key=lambda x: x["t"], reverse=True)
+
+
+SIEM_SRC = {"Wazuh": ["Wazuh"], "Cloudflare": ["WAF"], "Firewall": ["Firewall", "IPS"], "Endpoint": ["Endpoint"], "AD": ["AD", "IdP"]}
+
+
+def siem(request):
+    n = timezone.now()
+    srcs = list(LogSource.objects.all())
+    up = [s for s in srcs if s.connected]
+    eps = sum(s.eps for s in srcs)
+    pr = round(sum(s.parsed for s in up) / len(up)) if up else 0
+    co = correlate()
+    lq, ls, lv = request.GET.get("lq", ""), request.GET.get("ls", ""), request.GET.get("lv", "")
+    qs = SecurityEvent.objects.filter(t__lte=n)
+    if ls:
+        qs = qs.filter(src__in=SIEM_SRC.get(ls, [ls]))
+    if lv:
+        qs = qs.filter(sev=lv)
+    if lq:
+        qs = qs.filter(Q(msg__icontains=lq) | Q(ip__icontains=lq) | Q(user__icontains=lq))
+    total = SecurityEvent.objects.filter(t__lte=n).count()
+    ctx = dict(rows=qs[:25], shown=qs.count(), total=total, lq=lq, ls=ls, lv=lv)
+    if request.GET.get("partial"):
+        return render(request, "soc/components/log_rows.html", ctx)
+    # EPS throughput: events per 10 s scaled to the connected sources' nominal EPS
+    recent = list(SecurityEvent.objects.filter(t__gt=n - timedelta(seconds=300), t__lte=n).values_list("t", flat=True))
+    EPSS = [{"v": eps + 40 * sum(1 for t in recent if n - timedelta(seconds=(i + 1) * 10) < t <= n - timedelta(seconds=i * 10))} for i in range(29, -1, -1)]
+    return page(request, "siem", srcs=srcs, up=len(up), eps=eps, pr=pr, co=co,
+                chart=CH.line_chart(EPSS, [["v", "EPS", "--ac"]], [f"{(i - 29) * 10}s" for i in range(30)], 6),
+                src_opts=["Wazuh", "Cloudflare", "Firewall", "Endpoint", "AD"], **ctx)
+
+
+# ====================================================================== vulnerability scan
+def vuln(request):
+    n = timezone.now()
+    allv = list(Vulnerability.objects.all())
+    op = [c for c in allv if c.status < 2]
+    sc = Setting.get("scan", {})
+    prog = 0
+    if sc.get("run"):
+        prog = min(99, round((n - datetime.fromisoformat(sc["t0"])).total_seconds() / sc.get("dur", 5) * 100))
+    pg = Paginator(allv, 10).get_page(request.GET.get("page"))
+    for c in pg:
+        c.sv = "Critical" if c.cvss >= 9 else "High" if c.cvss >= 7 else "Medium" if c.cvss >= 4 else "Low"
+        c.prio = "P1" if c.kev or c.cvss >= 9 else "P2" if c.cvss >= 7 else "P3"
+        c.cls = "st-ok" if c.status == 2 else "st-par" if c.status else "st-gap"
+        c.stn = Vulnerability.STATUS[c.status]
+    hist = ScanRun.objects.all()[:4]
+    return page(request, "vuln", op=len(op), cr=sum(1 for c in op if c.cvss >= 9), kv=sum(1 for c in op if c.kev),
+                pc=round(sum(1 for c in allv if c.status == 2) / len(allv) * 100) if allv else 0, page_obj=pg, sc=sc, prog=prog,
+                hist=hist, last=hist[0].t if hist else None, scheds=["Daily 02:00", "Weekly (Sunday 01:00)", "Monthly"],
+                refresh=1 if sc.get("run") else 0)
+
+
+# ====================================================================== intel
+def intel(request):
+    return page(request, "intel", res=request.session.get("ioc"), q=request.session.get("iocq", ""),
+                bl=BlockedIP.objects.all(), feed=IOCFeed.objects.all())
+
+
+def ioc_lookup(q):
+    h = E.hs(q.lower())
+    f = IOCFeed.objects.filter(indicator=q).first()
+    s = f.confidence if f else h % 101
+    v = "Malicious" if s >= 70 else "Suspicious" if s >= 40 else "Clean"
+    tg = []
+    if v != "Clean":
+        for i in range(1 + h % 3):
+            t = C.TAGS[(h >> (3 + i * 4)) % len(C.TAGS)]
+            if t not in tg:
+                tg.append(t)
+    return {"q": q, "s": s, "v": v, "tg": ", ".join(tg) or "—", "tech": C.TECH[tg[0]] if tg else "—",
+            "ip": bool(re.match(r"^\d+\.\d+\.\d+\.\d+$", q)), "cn": C.CTRY[h % len(C.CTRY)], "asn": f"AS{1000 + h % 60000}",
+            "seen": h % 90 + 1, "color": "--crit" if s >= 70 else "--high" if s >= 40 else "--low"}
+
+
+# ====================================================================== risk
+def risk(request):
+    risks = list(Risk.objects.all())
+    grid = []
+    for i in range(5, 0, -1):
+        cells = []
+        for m in range(1, 6):
+            cells.append({"c": LC[lvl(m * i)], "r": [r.code for r in risks if r.likelihood == m and r.impact == i]})
+        grid.append({"i": i, "cells": cells})
+    for r in risks:
+        r.lv = lvl(r.score)
+    summ = [(v, sum(1 for r in risks if r.lv == v)) for v in ["Critical", "High", "Medium", "Low"]]
+    return page(request, "risk", grid=grid, risks=risks, summ=summ)
+
+
+# ====================================================================== MITRE
+def mitre(request):
+    rows = Alert.objects.values_list("tactic", "technique")
+    by = {}
+    for tac, tech in rows:
+        d = by.setdefault(tac, {"n": 0, "t": {}})
+        d["n"] += 1
+        d["t"][tech.split(" ")[0]] = 1
+    tacts = [{"name": t, "n": by.get(t, {}).get("n", 0), "tech": list(by.get(t, {}).get("t", {}))} for t in C.TACT]
+    return page(request, "mitre", tacts=tacts)
+
+
+# ====================================================================== standards
+def comp_ev(fw):
+    n = timezone.now()
+    on = DetectionRule.objects.filter(enabled=True).count()
+    en = set(DetectionRule.objects.filter(enabled=True).values_list("idx", flat=True))
+    al = Alert.objects.count()
+    wr = Alert.objects.exclude(crit="").count()
+    exd = ResponseAction.objects.filter(status__in=["Executed", "Verified", "Verification failed"]).count()
+    ve = ResponseAction.objects.filter(status="Verified").count()
+    nra = ResponseAction.objects.count()
+    cl = Incident.objects.filter(stage=5)
+    pr = cl.filter(pir__isnull=False).count()
+    inc = Incident.objects.count()
+    ei = Incident.objects.filter(alerts__evn__gt=0).order_by().distinct().count()
+    nl = SecurityEvent.objects.count()
+    e1 = SecurityEvent.objects.filter(t__gt=n - timedelta(hours=1)).count()
+    nsrc = SecurityEvent.objects.order_by().values("src").distinct().count()
+    ev, fired = Counter.val("eval"), Counter.val("fired")
+    r = [["ISO 27001", "A.8.15 Logging", f"{nl} events stored, {e1} within 1 hour", 2 if nl >= 100 else 1],
+         ["ISO 27001", "A.8.16 Monitoring activities", f"{on}/10 detection rules active", 2 if on == 10 else 1 if on >= 7 else 0],
+         ["ISO 27001", "A.6.8 Security event reporting", f"{al} alerts generated automatically", 2 if al else 0],
+         ["ISO 27001", "A.5.25 Assessment & decision on events", f"Alert with severity + reason: {wr}/{al}", 2 if wr == al else 1],
+         ["ISO 27001", "A.5.26 Response to incidents", f"{exd}/{nra} actions executed, {ve} verified", 2 if exd and ve else 1],
+         ["ISO 27001", "A.5.27 Learning from incidents", f"{pr}/{cl.count()} closed incidents have a PIR", 2 if cl.count() and pr == cl.count() else 1],
+         ["ISO 27001", "A.5.28 Collection of evidence", f"Incidents with event evidence attached: {ei}/{inc}", 2 if ei == inc else 1],
+         ["NIST CSF 2.0", "DE.CM Continuous Monitoring", f"{nl} events monitored from {nsrc} sources", 2],
+         ["NIST CSF 2.0", "DE.AE Adverse Event Analysis", f"{ev} engine evaluations, {fired} alerts triggered", 2 if fired else 1],
+         ["NIST CSF 2.0", "RS.MA Incident Management", f"{inc} incidents, SLA monitored in real time", 2],
+         ["NIST CSF 2.0", "RS.MI Incident Mitigation", f"{exd} mitigation actions executed", 2 if exd else 1],
+         ["NIST CSF 2.0", "RC.RP Incident Recovery", f"{ve} actions verified, {cl.count()} incidents closed", 2 if ve else 1],
+         ["CIS v8", "8 Audit Log Management", "Centralized logs with 8-day retention in PostgreSQL", 2],
+         ["CIS v8", "13 Network Monitoring & Defense", "Network rules: port scan, DoS, MITM active", 2 if {3, 4, 7} <= en else 1],
+         ["CIS v8", "17.9 Incident Thresholds", "Severity conditions defined for 10 methods; automatic incident for High/Critical", 2],
+         ["CIS v8", "17.8 Post-incident review", f"{pr} PIR saved", 2 if pr else 1],
+         ["OWASP Top 10", "A03 Injection", "SQLi and web attack rules: " + ("active" if {1, 2} <= en else "partial"), 2 if {1, 2} <= en else 1],
+         ["OWASP Top 10", "A07 Authentication Failures", "Brute force and account takeover rules: " + ("active" if {0, 6} <= en else "partial"), 2 if {0, 6} <= en else 1],
+         ["OWASP Top 10", "A09 Logging & Monitoring Failures", f"{nl} events, {al} alerts", 2]]
+    return [{"c": x[1], "e": x[2], "cls": C.COMP_CLASS[x[3]], "l": C.COMP_LABEL[x[3]]} for x in r if x[0] == fw]
+
+
+def std(request, i):
+    if i not in range(4):
+        raise Http404
+    name, ctrls = C.COMP[i]
+    p = round(sum(c[1] for c in ctrls) / (len(ctrls) * 2) * 100)
+    items = [{"n": c[0], "cls": C.COMP_CLASS[c[1]], "l": C.COMP_LABEL[c[1]]} for c in ctrls]
+    return page(request, f"std{i}", tpl="std", name=name, p=p, items=items, ev=comp_ev(C.STDEV[i]))
+
+
+# ====================================================================== playbook
+def ir(request):
+    chk = set(PlaybookCheck.objects.filter(checked=True).values_list("key", flat=True))
+    phases = [{"title": p[0], "items": [{"k": f"{i}-{j}", "t": t, "on": f"{i}-{j}" in chk} for j, t in enumerate(p[1:], 1)]} for i, p in enumerate(C.IR)]
+    return page(request, "ir", phases=phases)
+
+
+# ====================================================================== notifications
+@require_GET
+def notifications(request):
+    sel = request.GET.get("sel")
+    items = list(Alert.objects.all()[:15])
+    cur = next((a for a in items if a.code == sel), None)
+    if cur and not cur.read:
+        cur.read = True
+        cur.save(update_fields=["read"])
+    body = None
+    if cur:
+        body = [("MITRE ATT&CK", f"{cur.tactic} → {cur.technique}"), ("OWASP", cur.owasp), ("ISO 27001", "Annex " + cur.iso),
+                ("NIST CSF", cur.nist), ("CIS v8", cur.cis), ("Recommended", cur.response), ("Status", cur.status)]
+    return render(request, "soc/components/notifications.html",
+                  {"items": items, "sel": sel, "body": body, "cur": cur, "unread": Alert.objects.filter(read=False).count()})
+
+
+def act_label(a):
+    g, s = a.tactic, a.severity
+    return "Quarantined" if g in ("Execution", "Impact") else "Detected" if s in ("Low", "Medium") else "Blocked"
+
+
+# ====================================================================== tick
+@require_POST
+def tick(request):
+    live = request.POST.get("live") == "1"
+    flashes = E.tick(live=live)
+    since = int(request.POST.get("since") or 0)
+    toasts = []
+    for a in Alert.objects.filter(t__gte=timezone.now() - timedelta(minutes=10), severity__in=["High", "Critical"])[:20]:
+        last = a.hist[-1][0] if a.hist else 0
+        if since and last > since and a.hist[-1][1] in ("High", "Critical"):
+            toasts.append({"id": a.code, "sev": a.severity, "title": a.title, "asset": a.asset, "ip": a.ip})
+    return JsonResponse({"flashes": flashes, "toast": toasts[0] if toasts else None,
+                         "unread": Alert.objects.filter(read=False).count(), "now": int(timezone.now().timestamp() * 1000)})
+
+
+# ====================================================================== actions
+class Msg(Exception):
+    pass
+
+
+@require_POST
+def act(request):
+    try:
+        data = json.loads(request.body or "{}")
+    except ValueError:
+        return JsonResponse({"ok": False, "flash": "Bad request"}, status=400)
+    k = data.get("k", "")
+    if k in ACTIONS:
+        why = rbac.can_action(request.user, k)
+        if why:
+            return JsonResponse({"ok": False, "flash": why}, status=403)
+    try:
+        with transaction.atomic():
+            out = ACTIONS[k](request, data) if k in ACTIONS else None
+    except Msg as m:
+        return JsonResponse({"ok": False, "flash": str(m)})
+    except (SocUser.DoesNotExist, Alert.DoesNotExist, Incident.DoesNotExist, ResponseAction.DoesNotExist, KeyError, ValueError, IndexError):
+        return JsonResponse({"ok": False, "flash": "Item not found"}, status=404)
+    if k not in ACTIONS:
+        return JsonResponse({"ok": False, "flash": "Unknown action"}, status=400)
+    out = out or {}
+    if isinstance(out, str):
+        out = {"flash": out}
+    out["ok"] = True
+    return JsonResponse(out)
+
+
+def _alert(d):
+    return Alert.objects.get(code=d["a"])
+
+
+def _inc(d):
+    return Incident.objects.get(code=d["i"])
+
+
+def a_ast(r, d):
+    a = _alert(d)
+    a.status = d["v"]
+    a.save(update_fields=["status"])
+    E.aud(f"{a.code} status → {a.status}")
+
+
+def a_blk(r, d):
+    a = _alert(d)
+    ok, m = E.add_bl(a.ip, a.title)
+    return m
+
+
+def a_iso(r, d):
+    a = _alert(d)
+    a.status = "Containment"
+    a.save(update_fields=["status"])
+    Host.objects.filter(name=a.asset).update(isolated=True)
+    E.aud(f"Isolate host {a.asset} ({a.code})")
+    return f"Host {a.asset} isolated"
+
+
+def a_case(r, d):
+    a = _alert(d)
+    i = E.new_inc(a.title, a.severity, owner=C.ME, ack=timezone.now(), assets=[a.asset], iocs=[{"t": "IP", "v": a.ip}], tech=[a.technique])
+    a.status, a.incident = "Investigation", i
+    a.save(update_fields=["status", "incident"])
+    E.link_ra(a)
+    E.gen_acts(a)
+    E.aud(f"Incident {i.code} created from {a.code}")
+    return {"flash": f"Incident {i.code} created", "redirect": reverse("cases") + f"?i={i.code}#idet"}
+
+
+def a_look(r, d):
+    q = (d.get("q") or "").strip()
+    if not q:
+        raise Msg("Enter an IP, domain, or hash")
+    res = ioc_lookup(q)
+    r.session["ioc"], r.session["iocq"] = res, q
+    E.aud(f"IOC lookup {q} → {res['v']}")
+
+
+def a_blkip(r, d):
+    ok, m = E.add_bl(d["a"], "High-reputation IOC")
+    return m
+
+
+def a_unb(r, d):
+    BlockedIP.objects.filter(ip=d["a"]).delete()
+    E.aud(f"Unblock IP {d['a']}")
+
+
+def a_patch(r, d):
+    c = Vulnerability.objects.get(cve=d["a"])
+    if c.status < 2:
+        c.status += 1
+        if c.status == 2:
+            c.patched_at = timezone.now()
+        c.save()
+        E.aud(c.cve + (" patching in progress" if c.status == 1 else " patched") + f" on {c.asset}")
+
+
+def a_scan(r, d):
+    sc = Setting.get("scan", {})
+    if sc.get("run"):
+        return
+    sc.update(run=True, t0=timezone.now().isoformat(), dur=random.randint(4, 7))
+    Setting.put("scan", sc)
+    E.aud("Vulnerability scan started (7 assets)")
+
+
+def a_scs(r, d):
+    sc = Setting.get("scan", {})
+    sc["sched"] = d["v"]
+    Setting.put("scan", sc)
+    E.aud(f"Scan schedule: {d['v']}")
+
+
+def a_mfa(r, d):
+    u = SocUser.objects.get(uid=d["a"])
+    u.mfa = "Authenticator"
+    u.save()
+    E.aud(f"MFA enabled for {u.name}")
+    return f"MFA enabled for {u.name}"
+
+
+def a_revoke(r, d):
+    u = SocUser.objects.get(uid=d["a"])
+    E.aud(f"Excess privileges revoked from {u.name}: {', '.join(u.excess)}")
+    u.excess = []
+    u.save()
+    return "Excess privileges revoked"
+
+
+def a_susp(r, d):
+    u = SocUser.objects.get(uid=d["a"])
+    u.status = "Suspended" if u.status == "Active" else "Active"
+    u.save()
+    if u.status != "Active":
+        UserSession.objects.filter(user=u).delete()
+    E.aud(f"Account {u.name} is now {u.status.lower()}")
+
+
+def a_term(r, d):
+    UserSession.objects.filter(code=d["a"]).delete()
+    E.aud(f"Session {d['a']} ended")
+    return "Session terminated"
+
+
+def a_pol(r, d):
+    z = Setting.get("zt", {})
+    z[d["a"]] = not z.get(d["a"])
+    Setting.put("zt", z)
+    E.aud(f"Zero Trust Policy {d['a']}" + (" active" if z[d["a"]] else " disabled"))
+
+
+def a_zt(r, d):
+    q = {"u": d.get("ztu", "u2"), "r": d.get("ztr", "Firewall"), "l": d.get("ztl", "ok"), "d": d.get("ztd", "ok")}
+    res = zt_eval(q)
+    r.session["ztq"], r.session["ztres"] = q, res
+    E.aud(f"Access test {SocUser.objects.get(uid=q['u']).name} → {q['r']}: {res['d']}")
+
+
+def a_fwt(r, d):
+    x = FirewallRule.objects.get(pk=int(d["a"]))
+    if x.is_default:
+        raise Msg("Default deny cannot be disabled")
+    x.enabled = not x.enabled
+    x.save()
+    E.aud(f"Firewall rule '{x.name}' " + ("enabled" if x.enabled else "disabled"))
+
+
+def a_ips(r, d):
+    s = IpsSignature.objects.get(pk=int(d["a"]))
+    s.action = {"Block": "Alert", "Alert": "Off", "Off": "Block"}[s.action]
+    s.save()
+    E.aud(f"Signature IPS '{s.name}' → {s.action}")
+
+
+def a_ddon(r, d):
+    dd = Setting.get("ddos", {})
+    if dd.get("on"):
+        return
+    Setting.put("ddos", {"on": True, "t": timezone.now().isoformat()})
+    for ip in ["203.0.113.201", "203.0.113.202", "198.51.100.99"]:
+        BlockedIP.objects.get_or_create(ip=ip, defaults={"reason": "DDoS sources (auto-mitigated)"})
+    E.launch(4, "Critical")
+    E.aud("DDoS detected: rate limiting and scrubbing active, 3 sources blocked")
+    return "DDoS mitigated automatically"
+
+
+def a_ddoff(r, d):
+    Setting.put("ddos", {"on": False, "t": None})
+    E.aud("DDoS simulation ended")
+    return "Traffic back to normal"
+
+
+DA = ["Block", "Encrypt", "Alert", "Off"]
+
+
+def a_dlpa(r, d):
+    p = DlpPolicy.objects.get(pk=int(d["a"]))
+    p.action = DA[(DA.index(p.action) + 1) % 4]
+    p.save()
+    E.aud(f"DLP policy '{p.name}' → {p.action}")
+
+
+def a_dlpt(r, d):
+    p = DlpPolicy.objects.get(pk=int(d["a"]))
+    p.enabled = not p.enabled
+    p.save()
+    E.aud(f"DLP policy '{p.name}' " + ("active" if p.enabled else "disabled"))
+
+
+def a_rot(r, d):
+    e = EncryptedAsset.objects.get(pk=int(d["a"]))
+    e.rotated_at = timezone.now()
+    e.save()
+    E.aud(f"Rotate key {e.key}")
+    return f"Key {e.key} rotated"
+
+
+def a_dlpscan(r, d):
+    text, ch = d.get("dlpt", DLP_SAMPLE)[:20000], d.get("dlpc", "Email")
+    res = dlp_scan(text, ch)
+    r.session["dlp_text"], r.session["dlp_ch"], r.session["dlp_res"] = text, ch, res
+    if res["d"] == "Block":
+        DlpIncident.objects.create(user="Analyst (test)", channel=ch, policy=", ".join(x["l"] for x in res["f"]), action="Block", file="test text")
+    E.aud(f"DLP test channel {ch}: {res['d']}")
+
+
+# ---- incidents
+def a_inew(r, d):
+    tt = (d.get("intitle") or "").strip()
+    if not tt:
+        raise Msg("Enter an incident title")
+    i = E.new_inc(tt[:200], d.get("insev", "Medium") if d.get("insev") in C.SEVN else "Medium", owner=C.ME, ack=timezone.now())
+    E.aud(f"Incident {i.code} created manually")
+    return {"flash": f"{i.code} created", "redirect": reverse("cases") + f"?i={i.code}"}
+
+
+def a_iack(r, d):
+    i = _inc(d)
+    i.ack = timezone.now()
+    if i.owner == C.OWN[0]:
+        i.owner = C.ME
+    i.save()
+    E.tl(i, "act", "Incident acknowledged and taken over", C.ME)
+    E.aud(f"{i.code} acknowledged")
+
+
+def a_iadv(r, d):
+    i = _inc(d)
+    p = i.stage
+    if p >= 5:
+        return
+    pend = i.tasks.filter(phase=p, done=False).count()
+    if pend:
+        raise Msg(f"{pend} phase tasks {C.IST[p]} not completed")
+    if p == 4 and not i.pir:
+        raise Msg("Save the Post-Incident Review first")
+    i.stage += 1
+    if i.stage == 5:
+        i.closed = timezone.now()
+    i.save()
+    if i.stage == 5:
+        E.inc_closed(i)
+    E.tl(i, "phase", f"Status → {C.IST[i.stage]}" + (" (incident closed)" if i.stage == 5 else ""), C.ME)
+    E.aud(f"{i.code} → {C.IST[i.stage]}")
+
+
+def a_iesc(r, d):
+    i = _inc(d)
+    rk = C.SEVR[i.sev]
+    if rk >= 3:
+        raise Msg("Severity is already at maximum")
+    i.sev = C.SEVN[rk + 1]
+    i.save()
+    E.tl(i, "sla", f"Incident escalated to {i.sev}. CISO and management notified. SLA recalculated.", C.ME)
+    E.aud(f"{i.code} escalated to {i.sev}")
+
+
+def a_icomm(r, d):
+    i = _inc(d)
+    E.tl(i, "comms", f"Update sent to management: phase {C.IST[i.stage]}, impact {i.impact.get('s')} systems ({i.impact.get('d')}).", C.ME)
+    E.aud(f"Management update {i.code}")
+    return "Update sent to management"
+
+
+def a_inote(r, d):
+    i = _inc(d)
+    tx = (d.get("inote") or "").strip()
+    if not tx:
+        raise Msg("Write a note first")
+    E.tl(i, "note", tx[:4000], C.ME)
+
+
+def a_itask(r, d):
+    i = _inc(d)
+    if i.stage == 5:
+        return
+    t = i.tasks.get(order=int(d["a"]))
+    t.done = not t.done
+    t.save()
+    if t.done:
+        E.tl(i, "act", f"Task completed: {t.name}", C.ME)
+
+
+def a_iblk(r, d):
+    i = _inc(d)
+    o = i.iocs[int(d["a"])]
+    if o["t"] == "IP":
+        ok, m = E.add_bl(o["v"], f"Incident {i.code}")
+        if ok:
+            E.tl(i, "act", f"IP {o['v']} blocked at the firewall", C.ME)
+            E.done_task(i, "Block IOC")
+        return m
+
+
+def a_iblkall(r, d):
+    i = _inc(d)
+    c = 0
+    for o in i.iocs:
+        if o["t"] == "IP" and not E.is_bl(o["v"]):
+            BlockedIP.objects.create(ip=o["v"], reason=f"Incident {i.code}")
+            c += 1
+    E.tl(i, "act", f"{c} IOC IP blocked at the firewall", C.ME)
+    E.done_task(i, "Block IOC")
+    E.aud(f"{i.code}: block IOC ({c})")
+    return f"{c} IP blocked"
+
+
+def a_iiso(r, d):
+    i = _inc(d)
+    h = i.assets[int(d["a"])]
+    e = Host.objects.filter(name=h).update(isolated=True)
+    E.tl(i, "act", f"Asset {h} isolated from the network" + (" (host isolation)" if e else " (simulated)"), C.ME)
+    E.done_task(i, "Isolate")
+    E.aud(f"{i.code}: isolation {h}")
+    return f"{h} isolated"
+
+
+def a_icred(r, d):
+    i = _inc(d)
+    E.tl(i, "act", "Related credentials reset and active sessions revoked (simulated)", C.ME)
+    E.done_task(i, "Revoke session")
+    E.aud(f"{i.code}: credential reset")
+    return "Credentials reset"
+
+
+def a_ipir(r, d):
+    i = _inc(d)
+    ls = (d.get("pirl") or "").strip()
+    if not ls:
+        raise Msg("Enter lessons learned")
+    rc = d.get("pirrc") if d.get("pirrc") in C.RC else C.RC[0]
+    i.pir = {"rc": rc, "ls": ls[:4000], "t": timezone.now().isoformat()}
+    i.save()
+    E.tl(i, "note", f"PIR saved. Root cause: {rc}", C.ME)
+    E.done_task(i, "Conduct a")
+    E.aud(f"{i.code}: PIR saved")
+
+
+def a_iown(r, d):
+    i = _inc(d)
+    if d["v"] not in C.OWN:
+        raise Msg("Unknown owner")
+    i.owner = d["v"]
+    i.save()
+    E.tl(i, "act", f"Owner changed to {i.owner}", C.ME)
+    E.aud(f"{i.code} Owner → {i.owner}")
+
+
+def a_isev(r, d):
+    i = _inc(d)
+    if d["v"] not in C.SEVN:
+        raise Msg("Unknown severity")
+    i.sev = d["v"]
+    i.save()
+    E.tl(i, "sla", f"Severity changed to {i.sev} (SLA recalculated)", C.ME)
+    E.aud(f"{i.code} severity → {i.sev}")
+
+
+# ---- engine / response
+def a_sim(r, d):
+    m, lv = int(d["m"]), d["lv"]
+    if lv not in C.SEVN:
+        raise Msg("Unknown level")
+    E.launch(m % 10, lv)
+    E.aud(f"Simulate {C.ATK[m % 10]['n']} level {lv}")
+    return f"Scenario {lv} started: monitor in Security Events and Security Alerts"
+
+
+def a_rand(r, d):
+    m, lv = random.randrange(10), random.choice(C.SEVN)
+    E.launch(m, lv)
+    return f"Random attack: {C.ATK[m]['n']} ({lv})"
+
+
+def a_rule(r, d):
+    x = DetectionRule.objects.get(idx=int(d["a"]))
+    x.enabled = not x.enabled
+    x.save()
+    E.aud(f"Rule {C.ATK[x.idx]['rid']}" + (" enabled" if x.enabled else " disabled"))
+
+
+def a_rauto(r, d):
+    v = not Setting.get("rauto", True)
+    Setting.put("rauto", v)
+    E.aud("Auto-execute low risk " + ("active" if v else "disabled"))
+
+
+def _ra(d):
+    return ResponseAction.objects.select_related("alert", "incident").get(code=d["a"])
+
+
+def _lead(r):
+    if not rbac.role_of(r.user)[1]:
+        raise Msg("Only the SOC Lead can approve or reject actions")
+
+
+def a_apv(r, d):
+    _lead(r)
+    x = _ra(d)
+    if x.status == "Awaiting approval":
+        E.aud(f"Approval {x.code} by SOC Lead")
+        E.exec_act(x, "Approved by SOC Lead")
+
+
+def a_rej(r, d):
+    _lead(r)
+    x = _ra(d)
+    if x.status == "Awaiting approval":
+        x.status = "Rejected"
+        x.save()
+        E.aud(f"Approval {x.code} rejected")
+        if x.incident:
+            E.tl(x.incident, "sla", f"Action {x.code} rejected by SOC Lead", "SOC Lead")
+
+
+def a_exe(r, d):
+    x = _ra(d)
+    if x.status in ("Recommended", "Approved"):
+        E.exec_act(x, "Analyst")
+
+
+def a_cancel(r, d):
+    x = _ra(d)
+    x.auto_at = None
+    x.save()
+    E.aud(f"Auto-execute {x.code} cancelled")
+
+
+def a_ver(r, d):
+    x = _ra(d)
+    if x.status == "Executed":
+        E.verify(x)
+
+
+def a_chk(r, d):
+    PlaybookCheck.objects.update_or_create(key=str(d["a"])[:8], defaults={"checked": bool(d.get("v"))})
+    return {"norefresh": True}
+
+
+def a_nall(r, d):
+    Alert.objects.filter(read=False).update(read=True)
+    return {"norefresh": True}
+
+
+# ---------------------------------------------------------------- APSOVIA account administration (IAM, Admin only)
+def _acct(r, d):
+    from django.contrib.auth.models import User
+    from soc.auth import profile
+    u = User.objects.get(pk=int(d["a"]))
+    return u, profile(u)
+
+
+def _other_admins(u):
+    from django.contrib.auth.models import User
+    return sum(1 for x in User.objects.filter(is_active=True).exclude(pk=u.pk) if rbac.role_of(x)[0] == "Admin")
+
+
+def a_acct_role(r, d):
+    u, p = _acct(r, d)
+    role = d.get("v")
+    if role not in dict(Profile.ROLES):
+        raise Msg("Unknown role")
+    if u.pk == r.user.pk and role != "Admin":
+        raise Msg("You cannot remove your own Admin role")
+    if p.role == "Admin" and role != "Admin" and not _other_admins(u):
+        raise Msg("At least one active Admin must remain")
+    p.role = role
+    p.save(update_fields=["role"])
+    E.aud(f"{r.user.username}: role of {u.username} set to {role}")
+    return f"{u.username} is now {role}"
+
+
+def a_acct_lead(r, d):
+    u, p = _acct(r, d)
+    p.soc_lead = not p.soc_lead
+    p.save(update_fields=["soc_lead"])
+    E.aud(f"{r.user.username}: SOC Lead {'granted to' if p.soc_lead else 'removed from'} {u.username}")
+    return f"SOC Lead {'granted to' if p.soc_lead else 'removed from'} {u.username}"
+
+
+def a_acct_susp(r, d):
+    from soc.auth import end_sessions
+    u, p = _acct(r, d)
+    if u.pk == r.user.pk:
+        raise Msg("You cannot suspend your own account")
+    if u.is_active and p.role == "Admin" and not _other_admins(u):
+        raise Msg("At least one active Admin must remain")
+    u.is_active = not u.is_active
+    u.save(update_fields=["is_active"])
+    n = 0 if u.is_active else end_sessions(user=u)
+    E.aud(f"{r.user.username}: account {u.username} {'re-activated' if u.is_active else f'suspended, {n} session(s) signed out'}")
+    return f"{u.username} {'activated' if u.is_active else 'suspended and signed out'}"
+
+
+def a_acct_mfareset(r, d):
+    u, p = _acct(r, d)
+    if not p.mfa_enabled:
+        raise Msg("MFA is not set up for this account")
+    p.mfa_enabled, p.mfa_secret, p.backup_codes, p.mfa_since = False, "", [], None
+    p.save()
+    E.aud(f"{r.user.username}: MFA reset for {u.username}")
+    return f"MFA reset for {u.username}; they will set it up again at next sign-in"
+
+
+def a_acct_pwreset(r, d):
+    import secrets
+    from soc.auth import end_sessions
+    u, p = _acct(r, d)
+    pw = secrets.token_urlsafe(9)
+    u.set_password(pw)
+    u.save()
+    end_sessions(user=u)
+    r.session["new_acct"] = {"u": u.username, "pw": pw, "why": "Password reset"}
+    from soc.models import PasswordResetRequest
+    PasswordResetRequest.objects.filter(user=u).delete()
+    E.aud(f"{r.user.username}: password reset for {u.username}")
+    return f"Password reset for {u.username}"
+
+
+def a_acct_endall(r, d):
+    from soc.auth import end_sessions
+    u, p = _acct(r, d)
+    n = end_sessions(user=u, keep=r.session.session_key)
+    E.aud(f"{r.user.username}: signed out {n} session(s) of {u.username}")
+    return f"{n} session{'s' if n != 1 else ''} signed out"
+
+
+def a_acct_end(r, d):
+    from soc.auth import end_sessions
+    from soc.models import LoginSession
+    k = str(d["a"])
+    if k == r.session.session_key:
+        raise Msg("Use Sign out to end your own current session")
+    s = LoginSession.objects.select_related("user").get(session_key=k)
+    end_sessions(keys=[k])
+    E.aud(f"{r.user.username}: ended session of {s.user.username} ({s.ip})")
+    return "Session signed out"
+
+
+def a_acct_del(r, d):
+    from soc.auth import end_sessions
+    u, p = _acct(r, d)
+    if u.pk == r.user.pk:
+        raise Msg("You cannot delete your own account")
+    if p.role == "Admin" and u.is_active and not _other_admins(u):
+        raise Msg("At least one active Admin must remain")
+    name = u.username
+    end_sessions(user=u)
+    u.delete()
+    E.aud(f"{r.user.username}: account {name} deleted permanently")
+    return f"Account {name} deleted"
+
+
+def a_acct_reqdone(r, d):
+    from soc.models import PasswordResetRequest
+    x = PasswordResetRequest.objects.select_related("user").get(pk=int(d["a"]))
+    x.delete()
+    E.aud(f"{r.user.username}: dismissed password reset request from {x.user.username}")
+    return "Request dismissed"
+
+
+def a_acct_new(r, d):
+    import secrets
+    from django.contrib.auth.models import User
+    name, role = (d.get("nu") or "").strip(), d.get("nr") or "Viewer"
+    if not re.fullmatch(r"[\w.@+-]{3,150}", name):
+        raise Msg("Username: 3 or more letters, digits or . @ + - _")
+    if User.objects.filter(username__iexact=name).exists():
+        raise Msg(f"{name} is already taken")
+    if role not in dict(Profile.ROLES):
+        raise Msg("Unknown role")
+    pw = secrets.token_urlsafe(9)
+    u = User.objects.create_user(name, password=pw, first_name=name)
+    Profile.objects.create(user=u, role=role)
+    r.session["new_acct"] = {"u": name, "pw": pw, "why": f"New {role} account"}
+    E.aud(f"{r.user.username}: created account {name} ({role})")
+    return f"Account {name} created"
+
+
+ACTIONS = {k[2:]: v for k, v in globals().items() if k.startswith("a_") and callable(v)}

@@ -1,0 +1,521 @@
+import json
+
+from django.core.management import call_command
+from django.test import TestCase
+
+from soc.models import Alert, BlockedIP, Incident, ResponseAction, SecurityEvent
+from soc.services import engine as E
+
+PAGES = ["/", "/flow/", "/events/", "/engine/", "/alerts/", "/cases/", "/resp/", "/verify/", "/threat/", "/iam/",
+         "/fw/", "/dlp/", "/siem/", "/vuln/", "/intel/", "/risk/", "/mitre/", "/std/0/", "/std/1/", "/std/2/",
+         "/std/3/", "/ir/", "/partials/notifications/"]
+
+
+
+def _no_mfa_policy():
+    """Most tests are about other features; MFA enforcement has its own tests."""
+    from soc.models import Setting
+    z = Setting.get("zt", {})
+    z.update(mfaAll=False, mfaAdm=False)
+    Setting.put("zt", z)
+
+
+class SocTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        call_command("seed_demo", verbosity=0)
+        _no_mfa_policy()
+        from django.contrib.auth.models import User
+        cls.user = User.objects.create_superuser("admin", password="Str0ng-pass!")
+
+    def setUp(self):
+        self.client.force_login(self.user)
+
+    def act(self, **d):
+        return self.client.post("/api/act/", json.dumps(d), content_type="application/json").json()
+
+    def test_all_pages_render(self):
+        for p in PAGES:
+            self.assertEqual(self.client.get(p).status_code, 200, p)
+
+    def test_seed_creates_engine_alerts(self):
+        self.assertTrue(Alert.objects.filter(rule__startswith="R-10").exists())
+        self.assertEqual(Incident.objects.count(), 5)
+
+    def test_bruteforce_rule_escalates_to_critical(self):
+        E.launch(0, "Critical", E.now() - E.timedelta(seconds=10))
+        E.run_engine(E.now())
+        a = Alert.objects.filter(rule="R-1001").order_by("-t").first()
+        self.assertEqual(a.severity, "Critical")
+        self.assertIn("followed by a successful login", a.crit)
+
+    def test_alert_filter_and_search(self):
+        r = self.client.get("/alerts/?fs=Critical&partial=1")
+        self.assertNotContains(r, '<span class="sev High">')
+
+    def test_block_ip_action(self):
+        r = self.act(k="blkip", a="203.0.113.9")
+        self.assertTrue(r["ok"])
+        self.assertTrue(BlockedIP.objects.filter(ip="203.0.113.9").exists())
+
+    def test_incident_phase_gate(self):
+        r = self.act(k="inew", intitle="Test", insev="High")
+        code = r["redirect"].split("i=")[1]
+        self.assertFalse(self.act(k="iadv", i=code)["ok"])  # triage tasks pending
+
+    def test_approval_requires_soc_lead(self):
+        x = ResponseAction.objects.filter(status="Awaiting approval").first()
+        from soc.models import Profile
+        p = Profile.objects.create(user=self.user, role="Analyst")
+        self.assertFalse(self.act(k="apv", a=x.code)["ok"])
+        p.soc_lead = True
+        p.save()
+        self.assertTrue(self.act(k="apv", a=x.code)["ok"])
+        x.refresh_from_db()
+        self.assertIn(x.status, ("Executed", "Verified", "Verification failed"))
+
+    def test_tick(self):
+        n = SecurityEvent.objects.count()
+        r = self.client.post("/api/tick/", {"live": "1", "since": "0"}).json()
+        self.assertIn("unread", r)
+        self.assertGreater(SecurityEvent.objects.count(), n)
+
+
+class AuthTests(TestCase):
+    def setUp(self):
+        from django.contrib.auth.models import User
+        from django.core.cache import cache
+        cache.clear()
+        User.objects.create_user("analyst", password="Str0ng-pass!")
+
+    def test_redirects_anonymous(self):
+        r = self.client.get("/alerts/")
+        self.assertRedirects(r, "/login/?next=/alerts/", fetch_redirect_response=False)
+        self.assertEqual(self.client.post("/api/act/").status_code, 401)
+
+    def test_login_success_and_logout(self):
+        r = self.client.post("/login/", {"username": "analyst", "password": "Str0ng-pass!", "next": "/alerts/"})
+        self.assertRedirects(r, "/alerts/", fetch_redirect_response=False)
+        self.client.post("/logout/")
+        self.assertEqual(self.client.get("/").status_code, 302)
+
+    def test_open_redirect_blocked(self):
+        r = self.client.post("/login/", {"username": "analyst", "password": "Str0ng-pass!", "next": "https://evil.example/"})
+        self.assertRedirects(r, "/", fetch_redirect_response=False)
+
+    def test_attempts_then_lock(self):
+        bad = {"username": "analyst", "password": "wrong"}
+        r = self.client.post("/login/", bad)
+        self.assertContains(r, "Incorrect username or password. 4 attempts left.")
+        for _ in range(3):
+            self.client.post("/login/", bad)
+        r = self.client.post("/login/", bad)
+        self.assertContains(r, "Account temporarily locked.")
+        r = self.client.post("/login/", {"username": "analyst", "password": "Str0ng-pass!"})
+        self.assertContains(r, "Account temporarily locked.")
+
+
+class RbacTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        call_command("seed_demo", verbosity=0)
+        _no_mfa_policy()
+        from django.contrib.auth.models import User
+        from soc.models import Profile
+        cls.u = {}
+        for name, role, lead in [("an", "Analyst", False), ("lead", "Analyst", True), ("vw", "Viewer", False),
+                                 ("eng", "Engineer", False), ("vd", "Vendor", False)]:
+            u = User.objects.create_user(name, password="x")
+            Profile.objects.create(user=u, role=role, soc_lead=lead)
+            cls.u[name] = u
+
+    def as_(self, name):
+        self.client.force_login(self.u[name])
+
+    def act(self, **d):
+        return self.client.post("/api/act/", json.dumps(d), content_type="application/json")
+
+    def test_page_access_follows_matrix(self):
+        self.as_("an")
+        self.assertEqual(self.client.get("/alerts/").status_code, 200)
+        self.assertEqual(self.client.get("/iam/").status_code, 403)
+        self.as_("vw")
+        self.assertEqual(self.client.get("/fw/").status_code, 403)
+        self.assertEqual(self.client.get("/std/0/").status_code, 403)
+        self.assertEqual(self.client.get("/vuln/").status_code, 200)
+        self.as_("vd")
+        self.assertRedirects(self.client.get("/"), "/vuln/", fetch_redirect_response=False)
+        self.assertEqual(self.client.get("/alerts/").status_code, 403)
+
+    def test_sidebar_hides_denied_pages(self):
+        self.as_("vw")
+        r = self.client.get("/alerts/")
+        self.assertNotContains(r, 'data-t="iam"')
+        self.assertNotContains(r, 'data-t="fw"')
+        self.assertContains(r, 'data-t="vuln"')
+
+    def test_write_actions_enforced(self):
+        a = Alert.objects.first().code
+        self.as_("vw")
+        r = self.act(k="ast", a=a, v="Investigating")
+        self.assertEqual(r.status_code, 403)
+        self.assertIn("read-only", r.json()["flash"])
+        self.as_("an")
+        self.assertEqual(self.act(k="blkip", a="203.0.113.9").status_code, 403)
+        self.assertEqual(self.act(k="mfa", a="u4").status_code, 403)
+        self.as_("eng")
+        self.assertNotEqual(self.act(k="blkip", v="203.0.113.9").status_code, 403)
+
+    def test_only_soc_lead_approves(self):
+        self.as_("an")
+        r = self.act(k="apv", a="X")
+        self.assertEqual(r.status_code, 403)
+        self.assertIn("SOC Lead", r.json()["flash"])
+        self.as_("lead")
+        self.assertNotEqual(self.act(k="apv", a="X").status_code, 403)
+
+
+class KpiTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        call_command("seed_demo", verbosity=0)
+        _no_mfa_policy()
+        from django.contrib.auth.models import User
+        from soc.models import Profile
+        cls.admin = User.objects.create_superuser("a", password="x")
+        cls.vw = User.objects.create_user("v", password="x")
+        Profile.objects.create(user=cls.vw, role="Viewer")
+
+    def test_cards_link_and_explain(self):
+        self.client.force_login(self.admin)
+        r = self.client.get("/")
+        for h in ('href="/events/?ek=blk"', 'href="/events/?ek=mal"', 'href="/vuln/"', 'href="/events/?ek=sus"'):
+            self.assertContains(r, h)
+        self.assertContains(r, "open now")
+        self.assertContains(r, 'title="Events blocked by the firewall')
+
+    def test_events_category_filter(self):
+        from soc.views import KPI_Q
+        self.client.force_login(self.admin)
+        r = self.client.get("/events/?ek=mal")
+        self.assertEqual(r.context["shown"], SecurityEvent.objects.filter(KPI_Q["mal"], t__lte=E.now()).count())
+
+    def test_viewer_link_respects_rbac(self):
+        self.client.force_login(self.vw)
+        r = self.client.get("/")
+        self.assertContains(r, 'href="/vuln/"')
+        self.assertContains(r, 'href="/events/?ek=blk"')
+
+
+class AttackChartTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        call_command("seed_demo", verbosity=0)
+        _no_mfa_policy()
+        from django.contrib.auth.models import User
+        cls.admin = User.objects.create_superuser("a", password="x")
+
+    def test_bars_clickable_and_drilldown(self):
+        import html, re
+        from soc.views import KPI_Q
+        self.client.force_login(self.admin)
+        r = self.client.get("/").content.decode()
+        r = r[r.index('id="atk-chart"'):r.index('id="ov-chart"')]
+        bars = re.findall(r'data-bar="([^"]+)"', r)
+        self.assertEqual(len(bars), 42)
+        d = json.loads(html.unescape(bars[-2]))
+        self.assertEqual(d["total"], sum(x[2] for x in d["items"]))
+        self.assertIn("trend", d)
+        r = self.client.get(html.unescape(d["href"]))
+        self.assertContains(r, "Time window:")
+        self.assertEqual(r.context["shown"], d["total"])
+
+
+class SeverityCardTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        call_command("seed_demo", verbosity=0)
+        _no_mfa_policy()
+        from django.contrib.auth.models import User
+        cls.admin = User.objects.create_superuser("a", password="x")
+
+    def test_levels_link_to_matching_alerts(self):
+        self.client.force_login(self.admin)
+        r = self.client.get("/")
+        self.assertContains(r, 'href="/alerts/?fs=Critical&amp;fh=24"')
+        n24 = Alert.objects.filter(t__gte=E.now() - E.timedelta(hours=24), severity="High").count()
+        r = self.client.get("/alerts/?fs=High&fh=24")
+        self.assertEqual(r.context["shown"], n24)
+        self.assertContains(r, "last <b>24 hours</b>")
+
+
+class ThreatSourceTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        call_command("seed_demo", verbosity=0)
+        _no_mfa_policy()
+        from django.contrib.auth.models import User
+        cls.admin = User.objects.create_superuser("a", password="x")
+
+    def test_sources_link_and_counts_match(self):
+        import html, re
+        self.client.force_login(self.admin)
+        r = self.client.get("/")
+        srcs = r.context["sources"]
+        self.assertTrue(srcs)
+        self.assertLessEqual(sum(s["p"] for s in srcs), 101)
+        body = r.content.decode()
+        self.assertIn(html.escape(srcs[0]["href"]), body)
+        self.assertIn('class="mhit"', body)
+        r = self.client.get(srcs[0]["href"])
+        self.assertEqual(r.context["shown"], srcs[0]["c"])
+        self.assertContains(r, "selected>" + srcs[0]["name"])
+
+
+class OverviewTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        call_command("seed_demo", verbosity=0)
+        _no_mfa_policy()
+        from django.contrib.auth.models import User
+        cls.admin = User.objects.create_superuser("a", password="x")
+
+    def test_hour_points_clickable_and_match_alerts(self):
+        import html, re
+        self.client.force_login(self.admin)
+        body = self.client.get("/").content.decode()
+        i = body.index('id="ov-chart"')
+        pts = re.findall(r'data-bar="([^"]+)"', body[i:i + 60000])
+        self.assertEqual(len(pts), 24)
+        d = max((json.loads(html.unescape(p)) for p in pts), key=lambda x: x["total"])
+        self.assertEqual(d["total"], sum(x[2] for x in d["items"]))
+        r = self.client.get(html.unescape(d["href"]))
+        self.assertEqual(r.context["shown"], d["total"])
+        self.assertContains(r, "Time window:")
+
+
+
+class EventTotalTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        call_command("seed_demo", verbosity=0)
+        _no_mfa_policy()
+        from django.contrib.auth.models import User
+        cls.admin = User.objects.create_superuser("a", password="x")
+
+    def test_blocked_split_links_match(self):
+        import html, re
+        self.client.force_login(self.admin)
+        body = self.client.get("/").content.decode()
+        self.assertNotIn("Top Attack Types", body)
+        self.assertIn("Total Security Events", body)
+        links = dict((m[1], html.unescape(m[0])) for m in re.findall(r'<a class="lgi lgl" href="([^"]+)">.*?</i>(Blocked|Not blocked)<', body))
+        nb = self.client.get(links["Blocked"]).context["shown"]
+        nn = self.client.get(links["Not blocked"]).context["shown"]
+        self.assertGreater(nb, 0)
+        self.assertGreater(nn, 0)
+        r = self.client.get(links["Blocked"])
+        self.assertContains(r, 'value="1" selected')
+
+
+class MfaIamTests(TestCase):
+    """Real sign-in MFA and APSOVIA account administration."""
+
+    @classmethod
+    def setUpTestData(cls):
+        from django.contrib.auth.models import User
+        from soc.models import Profile, Setting
+        Setting.put("zt", {"mfaAll": False, "mfaAdm": False})
+        cls.adm = User.objects.create_user("boss", password="Adm1n-pass!")
+        Profile.objects.create(user=cls.adm, role="Admin", soc_lead=True)
+        cls.an = User.objects.create_user("ana", password="Ana-pass-123!")
+        Profile.objects.create(user=cls.an, role="Analyst")
+
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+
+    def enroll(self, client, user):
+        from soc import mfa
+        client.force_login(user)
+        client.post("/account/", {"a": "mfa_start"})
+        sec = client.session["mfa_setup"]
+        client.post("/account/", {"a": "mfa_confirm", "code": mfa.code_at(sec, mfa.current_step())})
+        user.soc.refresh_from_db()
+        return sec
+
+    def act(self, **d):
+        return self.client.post("/api/act/", json.dumps(d), content_type="application/json")
+
+    def test_enroll_then_login_needs_code(self):
+        from soc import mfa
+        sec = self.enroll(self.client, self.an)
+        self.assertTrue(self.an.soc.mfa_enabled)
+        self.assertEqual(len(self.an.soc.backup_codes), 8)
+        self.client.logout()
+        r = self.client.post("/login/", {"username": "ana", "password": "Ana-pass-123!"})
+        self.assertRedirects(r, "/login/verify/", fetch_redirect_response=False)
+        self.assertEqual(self.client.get("/alerts/").status_code, 302)  # not signed in yet
+        r = self.client.post("/login/verify/", {"code": "000000"})
+        self.assertContains(r, "Incorrect verification code")
+        # a code from the step after the enrolment step (enrolment code cannot be replayed)
+        code = mfa.code_at(sec, mfa.current_step() + 1)
+        r = self.client.post("/login/verify/", {"code": code})
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(self.client.get("/alerts/").status_code, 200)
+        self.client.logout()
+        self.client.post("/login/", {"username": "ana", "password": "Ana-pass-123!"})
+        r = self.client.post("/login/verify/", {"code": code})
+        self.assertContains(r, "Incorrect verification code")  # replay rejected
+
+    def test_backup_code_works_once(self):
+        from soc import mfa
+        self.enroll(self.client, self.an)
+        plain, hashed = mfa.new_backup_codes()
+        self.an.soc.backup_codes = hashed
+        self.an.soc.save()
+        for expect_ok in (True, False):
+            self.client.logout()
+            self.client.post("/login/", {"username": "ana", "password": "Ana-pass-123!"})
+            r = self.client.post("/login/verify/", {"mode": "backup", "backup_code": plain[0]})
+            self.assertEqual(r.status_code == 302, expect_ok)
+
+    def test_policy_forces_enrolment(self):
+        from soc.models import Setting
+        Setting.put("zt", {"mfaAll": True})
+        self.client.post("/login/", {"username": "ana", "password": "Ana-pass-123!"})
+        r = self.client.get("/alerts/")
+        self.assertRedirects(r, "/account/?setup=1", fetch_redirect_response=False)
+        self.assertEqual(self.act(k="ast", a="x").status_code, 403)
+        self.assertContains(self.client.get("/account/?setup=1"), "Set up MFA to continue")
+        Setting.put("zt", {})
+
+    def test_admin_suspend_signs_user_out(self):
+        from django.test import Client
+        other = Client()
+        other.post("/login/", {"username": "ana", "password": "Ana-pass-123!"})
+        self.assertEqual(other.get("/alerts/").status_code, 200)
+        self.client.force_login(self.adm)
+        self.assertEqual(self.act(k="acct_susp", a=self.an.pk).status_code, 200)
+        self.assertEqual(other.get("/alerts/").status_code, 302)
+        r = self.client.logout() or Client().post("/login/", {"username": "ana", "password": "Ana-pass-123!"})
+        self.assertContains(r, "suspended")
+
+    def test_admin_end_session_and_reset_mfa(self):
+        from django.test import Client
+        from soc.models import LoginSession
+        other = Client()
+        other.post("/login/", {"username": "ana", "password": "Ana-pass-123!"})
+        k = LoginSession.objects.get(user=self.an).session_key
+        self.client.force_login(self.adm)
+        self.assertEqual(self.act(k="acct_end", a=k).status_code, 200)
+        self.assertEqual(other.get("/alerts/").status_code, 302)
+        self.enroll(Client(), self.an)
+        self.client.force_login(self.adm)
+        self.act(k="acct_mfareset", a=self.an.pk)
+        self.an.soc.refresh_from_db()
+        self.assertFalse(self.an.soc.mfa_enabled)
+
+    def test_create_account_and_guards(self):
+        self.client.force_login(self.adm)
+        r = self.act(k="acct_new", nu="newbie", nr="Engineer")
+        self.assertTrue(r.json()["ok"])
+        pw = self.client.session["new_acct"]["pw"]
+        from django.contrib.auth import authenticate
+        self.assertIsNotNone(authenticate(username="newbie", password=pw))
+        self.assertIn("own Admin", self.act(k="acct_role", a=self.adm.pk, v="Viewer").json()["flash"])
+        self.assertIn("own account", self.act(k="acct_susp", a=self.adm.pk).json()["flash"])
+
+    def test_non_admin_cannot_manage_accounts(self):
+        self.client.force_login(self.an)
+        self.assertEqual(self.act(k="acct_new", nu="x1x", nr="Admin").status_code, 403)
+        self.assertEqual(self.act(k="acct_role", a=self.an.pk, v="Admin").status_code, 403)
+
+    def test_password_change_signs_out_other_sessions(self):
+        from django.test import Client
+        other = Client()
+        other.post("/login/", {"username": "ana", "password": "Ana-pass-123!"})
+        self.client.post("/login/", {"username": "ana", "password": "Ana-pass-123!"})
+        r = self.client.post("/account/", {"a": "password", "old_password": "Ana-pass-123!",
+                                           "new_password1": "Tr1cky-new-pass!", "new_password2": "Tr1cky-new-pass!"})
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(self.client.get("/alerts/").status_code, 200)
+        self.assertEqual(other.get("/alerts/").status_code, 302)
+
+
+class ForgotDeleteQrTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        from django.contrib.auth.models import User
+        from soc.models import Profile, Setting
+        Setting.put("zt", {})
+        cls.adm = User.objects.create_user("boss", password="Adm1n-pass!")
+        Profile.objects.create(user=cls.adm, role="Admin", soc_lead=True)
+        cls.an = User.objects.create_user("ana", password="Ana-pass-123!")
+        Profile.objects.create(user=cls.an, role="Analyst")
+
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+
+    def act(self, **d):
+        return self.client.post("/api/act/", json.dumps(d), content_type="application/json")
+
+    def test_login_page_has_no_sso_and_links_forgot(self):
+        r = self.client.get("/login/")
+        self.assertNotContains(r, "SSO")
+        self.assertContains(r, 'href="/login/forgot/"')
+
+    def test_forgot_with_mfa_code_resets_password(self):
+        from soc import mfa
+        p = self.an.soc
+        p.mfa_enabled, p.mfa_secret = True, mfa.new_secret()
+        p.save()
+        code = mfa.code_at(p.mfa_secret, mfa.current_step())
+        r = self.client.post("/login/forgot/", {"username": "ana", "code": code,
+                                               "new_password1": "Brand-new-pass9", "new_password2": "Brand-new-pass9"})
+        self.assertRedirects(r, "/login/?reset=done", fetch_redirect_response=False)
+        from django.contrib.auth import authenticate
+        self.assertIsNotNone(authenticate(username="ana", password="Brand-new-pass9"))
+
+    def test_forgot_bad_code_and_weak_password(self):
+        from soc import mfa
+        p = self.an.soc
+        p.mfa_enabled, p.mfa_secret = True, mfa.new_secret()
+        p.save()
+        r = self.client.post("/login/forgot/", {"username": "ana", "code": "000000", "new_password1": "x", "new_password2": "x"})
+        self.assertContains(r, "not valid")
+        code = mfa.code_at(p.mfa_secret, mfa.current_step())
+        r = self.client.post("/login/forgot/", {"username": "ana", "code": code, "new_password1": "12345", "new_password2": "12345"})
+        self.assertContains(r, "too short")
+
+    def test_forgot_without_code_creates_request_without_revealing_user(self):
+        from soc.models import PasswordResetRequest
+        a = self.client.post("/login/forgot/", {"username": "ana"})
+        b = self.client.post("/login/forgot/", {"username": "nobody-here"})
+        self.assertContains(a, "Request sent")
+        self.assertContains(b, "Request sent")
+        self.assertEqual(PasswordResetRequest.objects.count(), 1)
+        self.client.force_login(self.adm)
+        self.assertContains(self.client.get("/iam/"), "Password reset requests")
+        self.act(k="acct_pwreset", a=self.an.pk)
+        self.assertEqual(PasswordResetRequest.objects.count(), 0)
+
+    def test_delete_account_and_guards(self):
+        from django.contrib.auth.models import User
+        self.client.force_login(self.adm)
+        self.assertContains(self.client.get("/iam/"), "data-confirm=")
+        self.assertIn("own account", self.act(k="acct_del", a=self.adm.pk).json()["flash"])
+        self.assertTrue(self.act(k="acct_del", a=self.an.pk).json()["ok"])
+        self.assertFalse(User.objects.filter(username="ana").exists())
+
+    def test_non_admin_cannot_delete(self):
+        self.client.force_login(self.an)
+        self.assertEqual(self.act(k="acct_del", a=self.adm.pk).status_code, 403)
+
+    def test_mfa_setup_shows_qr(self):
+        self.client.force_login(self.an)
+        self.client.post("/account/", {"a": "mfa_start"})
+        r = self.client.get("/account/")
+        self.assertContains(r, 'class="acc-qr"')
+        self.assertContains(r, "<svg")

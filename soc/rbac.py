@@ -1,0 +1,78 @@
+"""Role-based access control. The matrix itself lives in catalog.PERM (shown on the IAM page)."""
+from soc import catalog as C
+
+# Page (URL name) -> resource from catalog.RES.
+PAGE_RES = {
+    "dashboard": "SIEM", "flow": "SIEM", "events": "SIEM", "engine": "SIEM", "siem": "SIEM", "threat": "SIEM",
+    "intel": "SIEM", "mitre": "SIEM",
+    "alerts": "Alert", "cases": "Alert", "resp": "Alert", "verify": "Alert", "ir": "Alert", "notifications": "Alert",
+    "fw": "Firewall", "dlp": "DLP", "vuln": "Vuln", "iam": "IAM",
+    "risk": "Audit", "std": "Audit",
+}
+TAB_RES = dict(PAGE_RES, std0="Audit", std1="Audit", std2="Audit", std3="Audit")
+
+# Action key -> (resource, level). "W" needs RW, "R" needs at least R, "LEAD" needs RW + SOC Lead.
+_A = {
+    ("Alert", "W"): "ast blk iso case inew iack iadv iesc icomm inote itask iblk iblkall iiso icred ipir iown isev exe cancel ver chk",
+    ("Alert", "R"): "nall",
+    ("Alert", "LEAD"): "apv rej rauto",
+    ("Firewall", "W"): "blkip unb fwt ips ddon ddoff",
+    ("Vuln", "W"): "patch scan scs",
+    ("IAM", "W"): "mfa revoke susp term pol acct_role acct_lead acct_susp acct_mfareset acct_pwreset acct_endall acct_end acct_new acct_del acct_reqdone",
+    ("IAM", "R"): "zt",
+    ("DLP", "W"): "dlpa dlpt rot",
+    ("DLP", "R"): "dlpscan",
+    ("SIEM", "W"): "rule sim rand",
+    ("SIEM", "R"): "look",
+}
+ACTION_RULE = {k: rl for rl, ks in _A.items() for k in ks.split()}
+
+
+def role_of(user):
+    if not user.is_authenticated:
+        return None, False
+    p = getattr(user, "soc", None)
+    if p is None:
+        return ("Admin", True) if user.is_superuser else ("Viewer", False)
+    return p.role, p.soc_lead
+
+
+def level(user, res):
+    role, _ = role_of(user)
+    if role is None:
+        return "—"
+    return C.PERM[role][C.RES.index(res)]
+
+
+def can_read(user, res):
+    return level(user, res) in ("R", "RW")
+
+
+def can_write(user, res):
+    return level(user, res) == "RW"
+
+
+def can_action(user, key):
+    """Returns None if allowed, otherwise a reason string."""
+    rule = ACTION_RULE.get(key)
+    if rule is None:
+        return "This action is not permitted"
+    res, need = rule
+    if need == "R":
+        return None if can_read(user, res) else f"Your role has no access to {res}"
+    if not can_write(user, res):
+        return f"Your role has read-only access to {res}" if can_read(user, res) else f"Your role has no access to {res}"
+    if need == "LEAD" and not role_of(user)[1]:
+        return "Only the SOC Lead can do this"
+    return None
+
+
+def denied_actions(user):
+    return sorted(k for k in ACTION_RULE if can_action(user, k))
+
+
+def home_for(user):
+    for key, _ in C.TABS:
+        if can_read(user, TAB_RES[key]):
+            return key
+    return None

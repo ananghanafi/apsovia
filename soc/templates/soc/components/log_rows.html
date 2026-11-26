@@ -1,0 +1,1 @@
+{% load soc %}<p class="note">{{ shown }} of {{ total }} logs · showing latest 25</p><div class="tbl"><table><tr><th>Time</th><th>Source</th><th>Sev</th><th>Message</th><th>IP</th></tr>{% for x in rows %}<tr><td>{{ x.t|hh }}</td><td>{{ x.src }}</td><td>{{ x.sev|svl }}</td><td>{{ x.msg }}</td><td>{{ x.ip }}</td></tr>{% endfor %}</table></div>

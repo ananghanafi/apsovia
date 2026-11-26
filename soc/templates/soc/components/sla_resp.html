@@ -1,0 +1,1 @@
+{% load soc %}{% if i.ack %}<span class="{% if i.ack_ok %}st-ok{% else %}st-gap{% endif %}">{% if i.ack_ok %}Met{% else %}Missed{% endif %} · ack {{ i.ack_txt }}</span>{% else %}{% tk "resp" i.d.r i.d.rt %}{% endif %}

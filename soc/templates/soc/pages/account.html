@@ -1,0 +1,55 @@
+{% extends "soc/base.html" %}{% load soc %}{% block content %}
+{% if force %}<div class="acc-banner" role="alert"><b>Set up MFA to continue.</b> Your organisation's policy requires two-step verification for this account. The rest of the console unlocks once it is on.</div>{% endif %}
+{% if msg %}<div class="acc-ok" role="status">{{ msg }}</div>{% endif %}
+{% if err %}<div class="acc-err" role="alert">{{ err }}</div>{% endif %}
+
+{% if codes %}
+<div class="card acc-codes" style="margin-bottom:12px"><h2>Your backup codes</h2>
+<p class="note">Each code signs you in once if you lose your phone. Store them somewhere safe, like a password manager. <b>They are shown only this one time.</b></p>
+<ul>{% for c in codes %}<li><code>{{ c }}</code></li>{% endfor %}</ul>
+<button class="btn" type="button" data-copy="{{ codes|join:' ' }}">Copy codes</button></div>
+{% endif %}
+
+<div class="grid c2">
+<div class="card"><h2>Two-step verification (MFA)</h2>
+{% if prof.mfa_enabled %}
+<p><span class="st-ok">On</span> &nbsp;Authenticator app · since {{ prof.mfa_since|date:"d M Y H:i" }}</p>
+<p class="note">Backup codes left: <b>{{ prof.backup_codes|length }}</b>{% if prof.backup_codes|length < 3 %} · create new ones soon{% endif %}</p>
+<form method="post" class="acc-form">{% csrf_token %}<label for="pw1">Confirm with your password</label><input id="pw1" name="password" type="password" autocomplete="current-password" required>
+<div class="fb"><button class="btn" name="a" value="codes">New backup codes</button>{% if not required %}<button class="btn" name="a" value="mfa_disable">Turn off MFA</button>{% endif %}</div></form>
+{% if required %}<p class="note">MFA is required by policy for your account and cannot be turned off.</p>{% endif %}
+{% elif setup %}
+<ol class="acc-steps">
+<li>Install an authenticator app on your phone: Google Authenticator, Microsoft Authenticator, Authy or 1Password.</li>
+<li>In the app, tap <b>+</b> and <b>Scan a QR code</b>:<div class="acc-qr" role="img" aria-label="QR code for setting up MFA in an authenticator app">{{ qr|safe }}</div>
+<details class="note"><summary>Can't scan? Enter the key instead</summary>Choose <b>Enter a setup key</b>. Account: <b>APSOVIA ({{ request.user.username }})</b>, key:<div class="acc-key"><code id="mkey">{{ setup_key }}</code> <button class="btn" type="button" data-copy="{{ setup_key }}">Copy</button></div>Type: time-based. On this phone you can also <a href="{{ setup_uri }}">open this link</a>.</details></li>
+<li>Enter the 6-digit code the app shows:</li>
+</ol>
+<form method="post" class="acc-form">{% csrf_token %}<label for="mcode">Verification code</label><input id="mcode" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required autofocus placeholder="123456">
+<div class="fb"><button class="btn pri" name="a" value="mfa_confirm">Turn on MFA</button><button class="btn" name="a" value="mfa_cancel" formnovalidate>Cancel</button></div></form>
+{% else %}
+<p><span class="st-gap">Off</span>{% if required %} &nbsp;<b>Required by policy</b>{% endif %}</p>
+<p class="note">After your password, you will also enter a 6-digit code from an authenticator app. This stops someone who knows your password from signing in.</p>
+<form method="post">{% csrf_token %}<button class="btn pri" name="a" value="mfa_start">Set up MFA</button></form>
+{% endif %}
+</div>
+
+<div class="card"><h2>Account</h2>
+<dl class="acc-dl"><dt>Username</dt><dd>{{ request.user.username }}</dd><dt>Role</dt><dd>{{ soc_role }}{% if soc_lead %} · SOC Lead{% endif %}</dd><dt>Last sign-in</dt><dd>{{ request.user.last_login|date:"d M Y H:i" }}</dd></dl>
+<h3 class="acc-h3">Change password</h3>
+<form method="post" class="acc-form">{% csrf_token %}
+{% for f in pw_form %}<label for="{{ f.id_for_label }}">{{ f.label }}</label>{{ f }}{% for e in f.errors %}<span class="acc-fe">{{ e }}</span>{% endfor %}{% endfor %}
+{% if pw_form.new_password1.help_text %}<details class="note"><summary>Password rules</summary>{{ pw_form.new_password1.help_text|safe }}</details>{% endif %}
+<div class="fb"><button class="btn pri" name="a" value="password">Change password</button></div></form>
+<p class="note">Changing your password signs out your other sessions.</p>
+</div>
+</div>
+
+<div class="card" style="margin-top:12px"><h2>My sessions</h2>
+<div class="tbl"><table><tr><th>Device</th><th>IP</th><th>Signed in</th><th>Last active</th><th>MFA</th><th></th></tr>
+{% for x in sessions %}<tr><td>{{ x.device }}</td><td>{{ x.ip|default:"—" }}</td><td>{{ x.created|date:"d M H:i" }}</td><td>{{ x.last_seen|timesince }} ago</td><td>{% if x.mfa %}<span class="st-ok">Yes</span>{% else %}—{% endif %}</td>
+<td>{% if x.session_key == current %}<b>This device</b>{% else %}<form method="post" style="margin:0">{% csrf_token %}<input type="hidden" name="k" value="{{ x.session_key }}"><button class="btn" name="a" value="end">Sign out</button></form>{% endif %}</td></tr>
+{% empty %}<tr><td colspan="6" class="note">No sessions recorded.</td></tr>{% endfor %}</table></div>
+{% if sessions|length > 1 %}<form method="post" style="margin-top:8px">{% csrf_token %}<button class="btn" name="a" value="end_others">Sign out all other sessions</button></form>{% endif %}
+</div>
+{% endblock %}

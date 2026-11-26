@@ -1,0 +1,1 @@
+{% load soc %}{% if i.stage == 5 and i.closed %}<span class="{% if i.res_ok %}st-ok{% else %}st-gap{% endif %}">{% if i.res_ok %}Met{% else %}Missed{% endif %} · {{ i.res_txt }}</span>{% else %}{% tk "res" i.d.s i.d.st %}{% endif %}

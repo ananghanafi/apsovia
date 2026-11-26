@@ -1,0 +1,35 @@
+{% load static %}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sign in · APSOVIA</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="{% static 'soc/css/login.css' %}?v=3">
+</head>
+<body>
+<svg class="lg-rings" aria-hidden="true" viewBox="0 0 900 900"><circle cx="450" cy="450" r="440" fill="none" stroke="rgba(255,255,255,.06)"/><circle cx="450" cy="450" r="320" fill="none" stroke="rgba(255,255,255,.06)"/><circle cx="450" cy="450" r="200" fill="none" stroke="rgba(255,255,255,.06)"/></svg>
+<main style="display:contents">
+<form class="lg-card" method="post" action="{% url 'login' %}" novalidate>
+{% csrf_token %}<input type="hidden" name="next" value="{{ next }}">
+<div class="lg-brand">
+<span class="lg-logo"><svg aria-hidden="true" viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M7.5 12h2l1.5-3 2 6 1.5-3h2" stroke="#F5A623"/></svg></span>
+<h1 class="lg-name">APSOVIA</h1>
+<div class="lg-sub">Cyber Security System</div>
+</div>
+{% if locked %}
+<div class="lg-alert" role="alert"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#FFB4AB" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><span><b>Account temporarily locked.</b> Try again in {{ lock_minutes }} minutes.</span></div>
+{% elif error %}
+<div class="lg-alert" role="alert"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#FFB4AB" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16v.01"/></svg><span>{{ error }}</span></div>
+{% elif info %}
+<div class="lg-alert lg-info" role="status"><span>{{ info }}</span></div>
+{% endif %}
+<div class="lg-f"><label for="id_username">Username or email</label><input id="id_username" name="username" type="text" autocomplete="username" required value="{{ username }}" placeholder="name@company.com"{% if error %} aria-invalid="true"{% endif %}{% if locked %} disabled{% elif not username %} autofocus{% endif %}></div>
+<div class="lg-f"><label for="id_password">Password</label><input id="id_password" name="password" type="password" autocomplete="current-password" required placeholder="Enter your password"{% if error %} aria-invalid="true" autofocus{% endif %}{% if locked %} disabled{% endif %}></div>
+<div class="lg-row"><label class="lg-rem"><input type="checkbox" name="remember" value="1" checked{% if locked %} disabled{% endif %}>Remember me</label><a href="{% url 'forgot' %}">Forgot password?</a></div>
+<button class="lg-btn" type="submit"{% if locked %} disabled{% endif %}>Sign in</button>
+<p class="lg-foot">Protected by ISO 27001 · NIST CSF · CIS controls</p>
+</form>
+</main>
+</body>
+</html>

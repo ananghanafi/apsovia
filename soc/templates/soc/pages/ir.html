@@ -1,0 +1,2 @@
+{% extends "soc/base.html" %}{% load soc %}{% block content %}<p class="note">Follows the NIST SP 800-61 Rev.3 lifecycle and ISO 27001 A.5.24–A.5.28 and CIS 17 controls.</p><div class="grid c2">{% for p in phases %}<div class="card"><h2>{{ p.title }}</h2><ul style="list-style:none;padding:0">{% for it in p.items %}<li><label><input type="checkbox" data-k="{{ it.k }}"{% if it.on %} checked{% endif %}> {{ it.t }}</label></li>{% endfor %}</ul></div>{% endfor %}</div>
+{% endblock %}
