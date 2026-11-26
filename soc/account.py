@@ -5,7 +5,7 @@ from django.shortcuts import redirect
 from django.utils import timezone
 
 from soc import mfa
-from soc.auth import end_sessions, mfa_required, profile
+from soc.auth import active_sessions, end_sessions, mfa_required, profile
 from soc.models import LoginSession
 from soc.services.engine import aud
 from soc.views import page
@@ -88,4 +88,4 @@ def account(request):
                 setup_uri=mfa.uri(setup, u.username) if setup else "", codes=s.pop("show_codes", None),
                 required=mfa_required(u), force=bool(request.GET.get("setup")) and not p.mfa_enabled,
                 pw_form=pw_form, msg=msg or flash.get("msg"), err=err or flash.get("err"),
-                sessions=LoginSession.objects.filter(user=u), current=s.session_key)
+                sessions=active_sessions().filter(user=u), current=s.session_key)

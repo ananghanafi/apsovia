@@ -2,7 +2,7 @@
 
 **Tanggal:** 26 November 2026
 **Cakupan:** semua perubahan setelah konsol SOC selesai dibangun ulang dengan Django + PostgreSQL.
-**Status uji:** 66 tes otomatis lulus (`python manage.py test soc`).
+**Status uji:** 70 tes otomatis lulus (`python manage.py test soc`), termasuk uji browser.
 
 **Pembaruan terbaru:** bagian 11, yaitu perbaikan nomor 1–4 dari screening ketiga dan penghapusan backup lama yang tidak terenkripsi.
 
@@ -220,6 +220,25 @@ Penghitung gagal login dan gagal kode MFA sekarang disimpan di tabel cache Postg
 - **Aksesibilitas:** tombol punya `aria-expanded` dan `aria-controls`, menu aktif ditandai `aria-current="page"`, ada outline fokus oranye, dan animasi dimatikan kalau pengguna memilih *reduce motion*.
 
 Dicek dengan screenshot dalam tiga keadaan: desktop lebar, desktop ciut, dan mobile ciut.
+
+---
+
+## 14. Screening keempat: bug JavaScript, uji browser, dan sesi tidak aktif
+
+**Bug yang diperbaiki (commit `88ff865`):** role **Vendor** tidak punya lonceng notifikasi maupun menu Standards, karena Vendor tidak punya akses SIEM dan Alert. JavaScript mengasumsikan kedua elemen itu selalu ada, sehingga **seluruh JavaScript berhenti saat halaman dimuat**: tidak ada status mesin, tidak ada auto-refresh, tombol aksi dan sidebar tidak berfungsi. Viewer dan Engineer ternyata tidak terkena, karena menu Standards mereka tetap ada (berisi MITRE ATT&CK).
+
+**Uji browser otomatis (`soc/tests_browser.py`):**
+- Setiap halaman dibuka sebagai **kelima role** di Chrome headless, totalnya lebih dari 40 kombinasi.
+- Tes mencoba klik di area konten, menciutkan sidebar, lonceng, flyout Standards, dan tombol Esc, lalu gagal kalau ada error JavaScript.
+- Tes ini **terbukti menangkap** bug Vendor di atas: dengan `app.js` versi lama, tes gagal tepat di halaman Vendor.
+- Tes dilewati otomatis kalau Chrome tidak terpasang.
+
+**Sesi tidak aktif:**
+- Sesi dari browser yang ditutup tanpa logout sebelumnya tetap tampil sebagai *signed-in* sampai 2 minggu.
+- Sekarang **mesin membersihkannya setiap menit**. Sesi yang lebih dari 30 menit tanpa aktivitas dihapus (cookie-nya tidak bisa dipakai lagi), dan sesi Django yang kedaluwarsa juga dihapus. Setiap pembersihan tercatat di audit log.
+- My Account dan IAM hanya menampilkan sesi yang benar-benar aktif.
+
+**Juga:** ikon profil sekarang hanya menampilkan huruf pertama username (commit `dc23dc5`).
 
 ---
 

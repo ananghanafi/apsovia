@@ -109,6 +109,30 @@ def track_session(request, user, via_mfa=False):
                   "mfa": via_mfa, "last_seen": timezone.now()})
 
 
+def active_sessions():
+    """Sign-in sessions with activity within the idle limit (others are signed out on their next request)."""
+    from datetime import timedelta
+    return LoginSession.objects.filter(last_seen__gte=timezone.now() - timedelta(minutes=settings.SESSION_IDLE_MINUTES))
+
+
+def purge_stale_sessions():
+    """Remove sessions nobody can use any more: idle past the limit (e.g. browser closed without
+    signing out) and expired Django sessions. Run by the engine about once a minute."""
+    from datetime import timedelta
+    from soc.services.engine import aud
+    cutoff = timezone.now() - timedelta(minutes=settings.SESSION_IDLE_MINUTES)
+    stale = list(LoginSession.objects.filter(last_seen__lt=cutoff).select_related("user"))
+    for s in stale:
+        aud(f"Session of {s.user.username} ended after {settings.SESSION_IDLE_MINUTES} min without activity "
+            f"({s.device}, {s.ip or 'unknown IP'})", target=s.user.username)
+    if stale:
+        keys = [s.session_key for s in stale]
+        Session.objects.filter(session_key__in=keys).delete()
+        LoginSession.objects.filter(session_key__in=keys).delete()
+    expired, _ = Session.objects.filter(expire_date__lt=timezone.now()).delete()
+    return len(stale), expired
+
+
 def end_sessions(user=None, keys=None, keep=None):
     """Sign out sessions immediately by deleting them from the session store."""
     qs = LoginSession.objects.all()

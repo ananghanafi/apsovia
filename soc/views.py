@@ -533,7 +533,8 @@ def iam(request):
     from soc.auth import profile
     from soc.models import LoginSession
     accts = list(User.objects.order_by("username"))
-    live = Cnt(LoginSession.objects.values_list("user_id", flat=True))
+    from soc.auth import active_sessions
+    live = Cnt(active_sessions().values_list("user_id", flat=True))
     for a in accts:
         a.p = profile(a)
         a.role, a.lead = rbac.role_of(a)
@@ -542,7 +543,7 @@ def iam(request):
     act_accts = [a for a in accts if a.is_active]
     acov = round(sum(1 for a in act_accts if a.p.mfa_enabled) / len(act_accts) * 100) if act_accts else 100
     return page(request, "iam", users=users, cov=acov, dcov=cov, exc=exc, admins=sum(1 for a in act_accts if a.role == "Admin"),
-                accts=accts, roles=[r for r, _ in Profile.ROLES], lsess=LoginSession.objects.select_related("user"),
+                accts=accts, roles=[r for r, _ in Profile.ROLES], lsess=active_sessions().select_related("user"),
                 me=request.user.pk, new_acct=request.session.pop("new_acct", None),
                 resets=__import__("soc.models", fromlist=["PasswordResetRequest"]).PasswordResetRequest.objects.select_related("user"),
                 pending=__import__("soc.models", fromlist=["PendingPasswordReset"]).PendingPasswordReset.objects.select_related("user").order_by("ready_at"),

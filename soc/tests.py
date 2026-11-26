@@ -895,3 +895,58 @@ class ConsistencyTests(TestCase):
         self.assertTrue(r["ok"])
         self.assertIn("sim_on", r)
         self.assertTrue(r["norefresh"])
+
+
+class StaleSessionTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        from django.contrib.auth.models import User
+        from soc.models import Profile, Setting
+        Setting.put("zt", {})
+        cls.adm = User.objects.create_user("boss", password="Adm1n-pass!")
+        Profile.objects.create(user=cls.adm, role="Admin")
+        cls.an = User.objects.create_user("ana", password="Ana-pass-123!")
+        Profile.objects.create(user=cls.an, role="Analyst")
+
+    def _closed_browser_session(self):
+        """Ana signs in, then closes the browser without signing out; 40 minutes pass."""
+        from django.test import Client
+        from django.utils import timezone
+        from soc.models import LoginSession
+        c = Client()
+        c.post("/login/", {"username": "ana", "password": "Ana-pass-123!"})
+        s = LoginSession.objects.get(user=self.an)
+        LoginSession.objects.filter(pk=s.pk).update(last_seen=timezone.now() - E.timedelta(minutes=40))
+        return c, s.session_key
+
+    def test_stale_session_hidden_then_purged(self):
+        from django.contrib.sessions.models import Session
+        from soc.auth import purge_stale_sessions
+        from soc.models import AuditLog, LoginSession
+        c, key = self._closed_browser_session()
+        self.client.force_login(self.adm)
+        r = self.client.get("/iam/")
+        self.assertNotIn(key, r.content.decode())  # not listed as signed in
+        stale, _ = purge_stale_sessions()
+        self.assertEqual(stale, 1)
+        self.assertFalse(LoginSession.objects.filter(session_key=key).exists())
+        self.assertFalse(Session.objects.filter(session_key=key).exists())
+        self.assertEqual(c.get("/alerts/").status_code, 302)  # that browser cookie no longer works
+        self.assertTrue(AuditLog.objects.filter(action__contains="without activity", target="ana").exists())
+
+    def test_active_session_kept(self):
+        from django.test import Client
+        from soc.auth import purge_stale_sessions
+        from soc.models import LoginSession
+        c = Client()
+        c.post("/login/", {"username": "ana", "password": "Ana-pass-123!"})
+        self.assertEqual(purge_stale_sessions()[0], 0)
+        self.assertTrue(LoginSession.objects.filter(user=self.an).exists())
+        self.assertEqual(c.get("/alerts/").status_code, 200)
+
+    def test_engine_runs_housekeeping(self):
+        from soc.management.commands.run_engine import housekeeping
+        from soc.models import LoginSession
+        self._closed_browser_session()
+        housekeeping(force=True)
+        self.assertFalse(LoginSession.objects.exists())

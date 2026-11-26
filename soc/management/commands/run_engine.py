@@ -40,11 +40,25 @@ def publish(flashes):
     Setting.put("flashlog", log)
 
 
+_last_housekeeping = [0.0]
+
+
+def housekeeping(force=False):
+    """Once a minute: sign out sessions idle past the limit and drop expired sessions."""
+    if not force and time.time() - _last_housekeeping[0] < 60:
+        return
+    _last_housekeeping[0] = time.time()
+    from soc.auth import purge_stale_sessions
+    with acting("system:engine"):
+        purge_stale_sessions()
+
+
 def step():
     sim = settings.DEMO_MODE and Setting.get("sim_on", True)
     with acting("system:engine"):
         flashes = E.tick(live=sim, demo=settings.DEMO_MODE)
     publish(flashes)
+    housekeeping()
     return flashes
 
 

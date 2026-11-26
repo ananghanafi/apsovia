@@ -128,3 +128,8 @@ The header shows **Engine running** or **Engine offline**. Browsers only poll `/
 - **No simulated data outside demo mode.** With `DEMO_MODE=0`, DDoS mitigation and vulnerability scans are refused, and a scan left running from demo mode stops without inventing findings.
 - **Failed sign-ins in the audit log.** Wrong passwords, wrong MFA or backup codes, invalid reset codes, account lockouts and IP blocks are all recorded, with the IP. Passwords are never logged.
 - **Per-IP limit.** At most `LOGIN_IP_MAX_ATTEMPTS` (default 20) failed attempts are allowed per IP within `LOGIN_IP_WINDOW_MINUTES` (default 15), across all usernames. The limit covers sign-in, MFA and password reset, and blocks password spraying. Behind a reverse proxy, client IPs must come from the proxy (see "Before connecting real log sources").
+
+## Browser tests and session clean-up
+
+- `python manage.py test soc` also runs `soc/tests_browser.py`. That test opens every page as each of the five roles in headless Chrome and fails on any JavaScript error. It exercises a content click, the sidebar toggle, the bell, the Standards flyout and Escape. It is skipped when Chrome is not installed; set `CHROME_BIN` to point at another browser binary.
+- **Session clean-up.** Once a minute the engine signs out sessions idle longer than `SESSION_IDLE_MINUTES`, for example a browser closed without signing out, and deletes expired Django sessions. Each clean-up is audited. My Account and IAM list only sessions that are still active.
