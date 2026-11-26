@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- Daily APSOVIA database backup at 02:00 (runs on wake if the Mac was asleep).
+     First replace YOUR_USER and the project path below with your own (launchd needs absolute paths).
      Install:   cp scripts/com.apsovia.backup.plist ~/Library/LaunchAgents/ && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.apsovia.backup.plist
      Remove:    launchctl bootout gui/$(id -u)/com.apsovia.backup && rm ~/Library/LaunchAgents/com.apsovia.backup.plist
      Run now:   launchctl kickstart gui/$(id -u)/com.apsovia.backup -->
@@ -8,10 +9,10 @@
 <dict>
   <key>Label</key><string>com.apsovia.backup</string>
   <key>ProgramArguments</key>
-  <array><string>/bin/bash</string><string>/Users/aliaptrc/Documents/APSOVIA/scripts/backup_db.sh</string></array>
+  <array><string>/bin/bash</string><string>/Users/YOUR_USER/path/to/APSOVIA/scripts/backup_db.sh</string></array>
   <key>StartCalendarInterval</key>
   <dict><key>Hour</key><integer>2</integer><key>Minute</key><integer>0</integer></dict>
-  <key>StandardOutPath</key><string>/Users/aliaptrc/APSOVIA-backups/launchd.log</string>
-  <key>StandardErrorPath</key><string>/Users/aliaptrc/APSOVIA-backups/launchd.log</string>
+  <key>StandardOutPath</key><string>/Users/YOUR_USER/APSOVIA-backups/launchd.log</string>
+  <key>StandardErrorPath</key><string>/Users/YOUR_USER/APSOVIA-backups/launchd.log</string>
 </dict>
 </plist>
