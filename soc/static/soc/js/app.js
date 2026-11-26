@@ -17,6 +17,8 @@
   function hh(d) { return d.toTimeString().slice(0, 8); }
 
   /* ---------------- flash / toast ---------------- */
+  /* Elements such as the bell (#np/#bb) or the Standards flyout (.fly) only exist for some roles. */
+  function isOpen(sel) { var e = $(sel); return !!e && !e.hidden; }
   function flash(t) {
     var e = $("#fl2"); if (!e || !t) return;
     e.textContent = t; e.hidden = false; clearTimeout(flash.h);
@@ -42,7 +44,7 @@
   }
   function busy() {
     var a = document.activeElement;
-    return (a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName) && a.type !== "checkbox") || !$("#np").hidden || !$(".fly").hidden;
+    return (a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName) && a.type !== "checkbox") || isOpen("#np") || isOpen(".fly");
   }
   var refreshing = false;
   function refreshMain(force) {
@@ -85,10 +87,10 @@
     var t = e.target;
     var n = t.closest("[data-n]");
     if (n) { notifClick(n, e); return; }
-    if (!t.closest(".np") && !t.closest("#bb") && !$("#np").hidden) closeNotif();
+    if (!t.closest(".np") && !t.closest("#bb") && isOpen("#np")) closeNotif();
     var fb = t.closest("[data-fly]");
     if (fb) { toggleFly(fb); return; }
-    if (!t.closest(".fly") && !$(".fly").hidden) closeFly();
+    if (!t.closest(".fly") && isOpen(".fly")) closeFly();
     var ac = t.closest("[data-act]");
     if (ac && !ac.disabled && ac.tagName !== "SELECT") {
       e.preventDefault();
@@ -150,15 +152,16 @@
   function loadNotif() {
     return fetch("/partials/notifications/" + (nsel ? "?sel=" + encodeURIComponent(nsel) : ""), { credentials: "same-origin", headers: { "X-Background": "1" } })
       .then(function (r) { return r.text(); }).then(function (h) {
-        var np = $("#np"), o = np.querySelector(".nl"), sc = o ? o.scrollTop : 0;
+        var np = $("#np"); if (!np) return;
+        var o = np.querySelector(".nl"), sc = o ? o.scrollTop : 0;
         np.innerHTML = h; o = np.querySelector(".nl"); if (o) o.scrollTop = sc;
         var m = h.match(/<span>(\d+) unread<\/span>/); if (m) setBadge(+m[1]);
       });
   }
-  function openNotif() { closeFly(); $("#np").hidden = false; $("#bb").setAttribute("aria-expanded", "true"); loadNotif(); }
-  function closeNotif() { $("#np").hidden = true; $("#bb").setAttribute("aria-expanded", "false"); }
-  function setBadge(u) { var b = $("#bn"); b.textContent = u > 99 ? "99+" : u; b.style.display = u ? "" : "none"; }
-  $("#bb").addEventListener("click", function () { if ($("#np").hidden) openNotif(); else closeNotif(); });
+  function openNotif() { if (!$("#np")) return; closeFly(); $("#np").hidden = false; $("#bb").setAttribute("aria-expanded", "true"); loadNotif(); }
+  function closeNotif() { if (!$("#np")) return; $("#np").hidden = true; $("#bb").setAttribute("aria-expanded", "false"); }
+  function setBadge(u) { var b = $("#bn"); if (!b) return; b.textContent = u > 99 ? "99+" : u; b.style.display = u ? "" : "none"; }
+  if ($("#bb")) $("#bb").addEventListener("click", function () { if ($("#np").hidden) openNotif(); else closeNotif(); });
   $("#ts").addEventListener("click", function () { nsel = this.dataset.id; this.hidden = true; openNotif(); });
   function notifClick(n, e) {
     var k = n.dataset.n;
@@ -180,7 +183,7 @@
     sbtg.setAttribute("aria-label", c ? "Expand sidebar" : "Collapse sidebar");
   }
   function toggleSidebar() {
-    if ($(".fly")) closeFly();
+    closeFly();
     var c = html.classList.toggle("sb-c");
     try { localStorage.setItem("apsovia-sidebar", c ? "collapsed" : "expanded"); } catch (x) {}
     syncSidebar();
@@ -201,7 +204,7 @@
     f.style.top = Math.max(8, Math.min(y - 4, innerHeight - 300)) + "px";
     f.hidden = false; btn.classList.add("on");
   }
-  function closeFly() { $(".fly").hidden = true; var b = $("[data-fly]"); if (b) b.classList.remove("on"); }
+  function closeFly() { if (!$(".fly")) return; $(".fly").hidden = true; var b = $("[data-fly]"); if (b) b.classList.remove("on"); }
 
   /* ---------------- theme / clock ---------------- */
   $("#theme").addEventListener("click", function () {
@@ -249,7 +252,7 @@
         (r.flashes || []).forEach(flash);
         if (r.toast) toast(r.toast);
         setBadge(r.unread);
-        if (!$("#np").hidden) loadNotif();
+        if (isOpen("#np")) loadNotif();
       }).catch(function () {}).finally(function () { ticking = false; });
   }
   setInterval(tick, 1500);
