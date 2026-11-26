@@ -7,18 +7,18 @@ PAGE_RES = {
     "intel": "SIEM", "mitre": "SIEM",
     "alerts": "Alert", "cases": "Alert", "resp": "Alert", "verify": "Alert", "ir": "Alert", "notifications": "Alert",
     "fw": "Firewall", "dlp": "DLP", "vuln": "Vuln", "iam": "IAM",
-    "risk": "Audit", "std": "Audit",
+    "risk": "Audit", "std": "Audit", "audit": "Audit", "audit_export": "Audit",
 }
 TAB_RES = dict(PAGE_RES, std0="Audit", std1="Audit", std2="Audit", std3="Audit")
 
 # Action key -> (resource, level). "W" needs RW, "R" needs at least R, "LEAD" needs RW + SOC Lead.
 _A = {
     ("Alert", "W"): "ast blk iso case inew iack iadv iesc icomm inote itask iblk iblkall iiso icred ipir iown isev exe cancel ver chk",
-    ("Alert", "R"): "nall",
+    ("Alert", "R"): "nall nread",
     ("Alert", "LEAD"): "apv rej rauto",
     ("Firewall", "W"): "blkip unb fwt ips ddon ddoff",
     ("Vuln", "W"): "patch scan scs",
-    ("IAM", "W"): "mfa revoke susp term pol acct_role acct_lead acct_susp acct_mfareset acct_pwreset acct_endall acct_end acct_new acct_del acct_reqdone",
+    ("IAM", "W"): "mfa revoke susp term pol acct_role acct_lead acct_susp acct_mfareset acct_pwreset acct_endall acct_end acct_new acct_del acct_reqdone acct_rs_cancel acct_rs_apply",
     ("IAM", "R"): "zt",
     ("DLP", "W"): "dlpa dlpt rot",
     ("DLP", "R"): "dlpscan",

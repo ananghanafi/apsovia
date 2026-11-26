@@ -59,7 +59,7 @@ def base(request, tab, **kw):
     can_alert = rbac.can_read(u, "Alert")
     ctx = {"tab": tab, "title": C.TAB_TITLE.get(tab, "My Account"), "asset_v": ASSET_V, "nav": nav(u), "now": timezone.now(),
            "std_menu": [(n, k) for n, k in C.STD_MENU if rbac.can_read(u, rbac.TAB_RES[k])],
-           "refresh": REFRESH.get(tab, 0), "unread": Alert.objects.filter(read=False).count() if can_alert else 0,
+           "refresh": REFRESH.get(tab, 0), "unread": unread_count(u) if can_alert else 0,
            "can_alert": can_alert, "soc_role": role, "soc_lead": lead,
            "page_level": rbac.level(u, rbac.TAB_RES[tab]) if tab in rbac.TAB_RES else "RW",
            "demo_mode": settings.DEMO_MODE, "sim_on": settings.DEMO_MODE and Setting.get("sim_on", True),
@@ -359,9 +359,7 @@ def alerts(request):
     a = Alert.objects.filter(code=sel).select_related("incident").first() if sel else None
     det = None
     if a:
-        if not a.read:
-            a.read = True
-            a.save(update_fields=["read"])
+        a.unread = not a.reads.filter(user=request.user).exists()
         ra = list(a.actions.all())
         det = {"a": a, "M": C.ATK[a.method] if a.method is not None else None, "ra": len(ra),
                "rv": sum(1 for x in ra if x.status == "Verified"), "ev3": ", ".join(a.ev_ids[:3]) + ("…" if a.evn > 3 else "")}
@@ -545,6 +543,7 @@ def iam(request):
                 accts=accts, roles=[r for r, _ in Profile.ROLES], lsess=LoginSession.objects.select_related("user"),
                 me=request.user.pk, new_acct=request.session.pop("new_acct", None),
                 resets=__import__("soc.models", fromlist=["PasswordResetRequest"]).PasswordResetRequest.objects.select_related("user"),
+                pending=__import__("soc.models", fromlist=["PendingPasswordReset"]).PendingPasswordReset.objects.select_related("user").order_by("ready_at"),
                 sess=UserSession.objects.select_related("user"), pol=pol, zq=zq, zres=request.session.get("ztres"),
                 res=C.RES, perm=perm)
 
@@ -852,21 +851,76 @@ def ir(request):
     return page(request, "ir", phases=phases)
 
 
+# ====================================================================== audit log
+def _audit_qs(request):
+    g = request.GET
+    qs = AuditLog.objects.all()
+    f = {k: (g.get(k) or "").strip() for k in ("actor", "ip", "target", "q", "d0", "d1")}
+    if f["actor"]:
+        qs = qs.filter(actor=f["actor"])
+    if f["ip"]:
+        qs = qs.filter(ip=f["ip"]) if re.fullmatch(r"[0-9a-fA-F.:]+", f["ip"]) else qs.none()
+    if f["target"]:
+        qs = qs.filter(target__icontains=f["target"])
+    if f["q"]:
+        qs = qs.filter(action__icontains=f["q"])
+    for k, op in (("d0", "gte"), ("d1", "lt")):
+        if f[k]:
+            try:
+                d = datetime.strptime(f[k], "%Y-%m-%d")
+                d = timezone.make_aware(d) + (timedelta(days=1) if k == "d1" else timedelta())
+                qs = qs.filter(**{"t__" + op: d})
+            except ValueError:
+                f[k] = ""
+    return qs, f
+
+
+def audit(request):
+    qs, f = _audit_qs(request)
+    pg = Paginator(qs, 50).get_page(request.GET.get("page"))
+    actors = sorted(AuditLog.objects.order_by().values_list("actor", flat=True).distinct())
+    from urllib.parse import urlencode
+    keep = urlencode({k: v for k, v in f.items() if v})
+    return page(request, "audit", pg=pg, f=f, actors=actors, total=AuditLog.objects.count(), shown=pg.paginator.count,
+                keep=keep)
+
+
+def audit_export(request):
+    """CSV export of the filtered audit log (cells are guarded against spreadsheet formula injection)."""
+    import csv
+    from django.http import HttpResponse
+    qs, f = _audit_qs(request)
+    rows = list(qs[:50000])
+    E.aud(f"Audit log exported ({len(rows)} rows)" + (f", filters: {', '.join(f'{k}={v}' for k, v in f.items() if v)}" if any(f.values()) else ""),
+          target="audit log")
+
+    def cell(v):
+        v = "" if v is None else str(v)
+        return "'" + v if v[:1] in ("=", "+", "-", "@", "\t", "\r") else v
+    resp = HttpResponse(content_type="text/csv; charset=utf-8")
+    resp["Content-Disposition"] = f'attachment; filename="apsovia-audit-{timezone.localtime():%Y%m%d-%H%M}.csv"'
+    w = csv.writer(resp)
+    w.writerow(["time", "actor", "ip", "target", "action"])
+    for x in rows:
+        w.writerow([timezone.localtime(x.t).isoformat(timespec="seconds"), cell(x.actor), cell(x.ip), cell(x.target), cell(x.action)])
+    return resp
+
+
 # ====================================================================== notifications
 @require_GET
 def notifications(request):
     sel = request.GET.get("sel")
     items = list(Alert.objects.all()[:15])
     cur = next((a for a in items if a.code == sel), None)
-    if cur and not cur.read:
-        cur.read = True
-        cur.save(update_fields=["read"])
+    seen = set(request.user.alert_reads.filter(alert__in=items).values_list("alert_id", flat=True))
+    for a in items:
+        a.is_read = a.pk in seen
     body = None
     if cur:
         body = [("MITRE ATT&CK", f"{cur.tactic} → {cur.technique}"), ("OWASP", cur.owasp), ("ISO 27001", "Annex " + cur.iso),
                 ("NIST CSF", cur.nist), ("CIS v8", cur.cis), ("Recommended", cur.response), ("Status", cur.status)]
     return render(request, "soc/components/notifications.html",
-                  {"items": items, "sel": sel, "body": body, "cur": cur, "unread": Alert.objects.filter(read=False).count()})
+                  {"items": items, "sel": sel, "body": body, "cur": cur, "unread": unread_count(request.user)})
 
 
 def act_label(a):
@@ -875,6 +929,16 @@ def act_label(a):
 
 
 # ====================================================================== tick
+def unread_count(user):
+    """Alerts of the last 7 days this user has not opened yet."""
+    return Alert.objects.filter(t__gte=timezone.now() - timedelta(days=7), t__lte=timezone.now()).exclude(reads__user=user).count()
+
+
+def mark_read(user, alerts):
+    from soc.models import AlertRead
+    AlertRead.objects.bulk_create([AlertRead(user=user, alert=a) for a in alerts], ignore_conflicts=True)
+
+
 def engine_status():
     """Read the background engine heartbeat (written by manage.py run_engine)."""
     import time
@@ -896,7 +960,7 @@ def tick(request):
             toasts.append({"id": a.code, "sev": a.severity, "title": a.title, "asset": a.asset, "ip": a.ip})
     st = engine_status()
     return JsonResponse({"flashes": flashes, "toast": toasts[0] if toasts else None, "engine": st["online"],
-                         "unread": Alert.objects.filter(read=False).count() if rbac.can_read(request.user, "Alert") else 0,
+                         "unread": unread_count(request.user) if rbac.can_read(request.user, "Alert") else 0,
                          "now": int(timezone.now().timestamp() * 1000)})
 
 
@@ -1368,8 +1432,13 @@ def a_chk(r, d):
     return {"norefresh": True}
 
 
+def a_nread(r, d):
+    mark_read(r.user, Alert.objects.filter(code=str(d.get("a", ""))[:16]))
+    return {"norefresh": True, "unread": unread_count(r.user)}
+
+
 def a_nall(r, d):
-    Alert.objects.filter(read=False).update(read=True)
+    mark_read(r.user, Alert.objects.filter(t__gte=timezone.now() - timedelta(days=7)).exclude(reads__user=r.user))
     return {"norefresh": True}
 
 
@@ -1480,6 +1549,24 @@ def a_acct_del(r, d):
     u.delete()
     E.aud(f"{r.user.username}: account {name} deleted permanently", target=name)
     return f"Account {name} deleted"
+
+
+def a_acct_rs_cancel(r, d):
+    from soc.auth import cancel_pending_reset
+    u, p = _acct(r, d)
+    if not cancel_pending_reset(u, f"cancelled by {r.user.username}"):
+        raise Msg("No scheduled reset for this account")
+    return f"Scheduled reset for {u.username} cancelled"
+
+
+def a_acct_rs_apply(r, d):
+    from soc.auth import apply_pending_reset
+    from soc.models import PendingPasswordReset
+    u, p = _acct(r, d)
+    if not PendingPasswordReset.objects.filter(user=u).update(ready_at=timezone.now()) or not apply_pending_reset(u.username):
+        raise Msg("No scheduled reset for this account")
+    E.aud(f"{r.user.username}: approved the scheduled password reset of {u.username} early", target=u.username)
+    return f"New password for {u.username} is active"
 
 
 def a_acct_reqdone(r, d):

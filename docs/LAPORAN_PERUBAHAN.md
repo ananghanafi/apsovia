@@ -2,9 +2,9 @@
 
 **Tanggal:** 26 November 2026
 **Cakupan:** semua perubahan setelah konsol SOC selesai dibangun ulang dengan Django + PostgreSQL.
-**Status uji:** 50 tes otomatis lulus (`python manage.py test soc`).
+**Status uji:** 59 tes otomatis lulus (`python manage.py test soc`).
 
-**Pembaruan terbaru:** bagian 8, yaitu mesin latar belakang, mode demo, dan pengamanan.
+**Pembaruan terbaru:** bagian 10, yaitu perbaikan celah keamanan nomor 7–11 dari screening ketiga.
 
 ---
 
@@ -162,6 +162,32 @@ Penghitung gagal login dan gagal kode MFA sekarang disimpan di tabel cache Postg
 
 ### 8.7 Library baru
 `cryptography` 50.0.2 (beserta `cffi` dan `pycparser`), sudah dicatat di `requirements.txt`.
+
+---
+
+## 10. Perbaikan celah keamanan, screening ketiga (commit ketiga)
+
+| No | Celah | Perbaikan |
+|---|---|---|
+| 7 | Reset password lewat kode MFA langsung berlaku. HP yang dicuri sudah cukup untuk mengambil alih akun. | Reset **tertunda 60 menit** (`RESET_DELAY_MINUTES`). Selama jeda, password lama tetap berlaku, dan login dengan password lama **membatalkan** reset. Admin melihat card *Scheduled password resets* di IAM dan bisa menekan **Cancel** atau **Approve now**. Semua langkah tercatat di audit log. |
+| 8 | Alert ditandai "sudah dibaca" lewat GET, dan statusnya berlaku untuk semua pengguna. | Status baca disimpan **per pengguna** (model `AlertRead`) dan ditandai lewat POST. Membuka halaman tidak lagi mengubah data. Alert yang naik level menjadi "belum dibaca" lagi untuk semua pengguna. Badge notifikasi menghitung alert 7 hari terakhir yang belum dibuka pengguna itu. |
+| 9 | Tidak ada halaman audit log lengkap. | Halaman baru **Audit Log** di sidebar (Intelligence & Governance), untuk role dengan akses Audit, yaitu Admin dan Analyst sesuai matriks RBAC. Ada filter pelaku, teks, target, IP, dan rentang tanggal, ditambah halaman 50 entri dan **ekspor CSV**. Setiap ekspor ikut tercatat di audit log, dan sel CSV dilindungi dari *formula injection*. |
+| 10 | Header keamanan browser belum lengkap. | **Content-Security-Policy** dengan *nonce* per request (skrip hanya dari server sendiri, font hanya dari Google Fonts, halaman tidak bisa di-embed situs lain), **Permissions-Policy** (kamera, mikrofon, lokasi, pembayaran, dan USB dimatikan), dan cookie CSRF **HttpOnly**. Satu `onclick` inline dipindahkan ke `app.js`. Semua 22 halaman sudah dipindai, dan tidak ada yang diblokir CSP. |
+| 11 | File backup tidak terenkripsi. | Backup dienkripsi dengan **AES-256-GCM** (`scripts/backup_crypt.py`). Kunci `BACKUP_ENCRYPTION_KEY` di `.env` terpisah dari kunci MFA. Skrip backup memastikan file terenkripsi bisa didekripsi kembali dengan isi identik, lalu menghapus salinan tidak terenkripsi. Restore mendekripsi ke file sementara. Sudah diuji: file yang dipotong, diubah, atau dibuka dengan kunci salah ditolak. Backup terenkripsi pertama (`apsovia-20261126-133554.dump.enc`) sudah berhasil di-restore ke database sementara. |
+
+**Tambahan:** izin file `.env` diubah menjadi `600`, sehingga hanya bisa dibaca pemiliknya. Ini perlu karena `.env` sekarang menyimpan kunci backup.
+
+**Perlu tindakan pemilik sistem:**
+- Simpan `BACKUP_ENCRYPTION_KEY` (dan `MFA_ENCRYPTION_KEY`) di password manager.
+- Putuskan nasib dua backup lama yang belum terenkripsi, yang dibuat sebelum enkripsi MFA, yaitu `apsovia-20261126-111103.dump` dan `apsovia-20261126-114354.dump`.
+
+**Belum dikerjakan dari screening ketiga:**
+- **Nomor 1:** kunci mesin bisa terlepas saat terjadi error.
+- **Nomor 2:** DDoS mitigation dan Run scan masih membuat data palsu di luar mode demo.
+- **Nomor 3:** login gagal belum tercatat di audit log.
+- **Nomor 4:** belum ada batas percobaan per IP.
+
+Nomor 5 (izin `.env`) sudah ikut selesai.
 
 ---
 

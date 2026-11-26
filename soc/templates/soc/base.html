@@ -9,7 +9,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%232B4A9C'/%3E%3Cpath d='M12 4l6 2.3v4.7c0 3.8-2.6 6-6 6.8-3.4-.8-6-3-6-6.8V6.3z' fill='none' stroke='%23fff' stroke-width='1.6'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="{% static 'soc/css/apsovia.css' %}?v={{ asset_v }}">
 <link rel="stylesheet" href="{% static 'soc/css/django.css' %}?v={{ asset_v }}">
-<script>try{var t=localStorage.getItem("apsovia-theme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<script nonce="{{ csp_nonce }}">try{var t=localStorage.getItem("apsovia-theme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
 </head>
 <body data-tab="{{ tab }}" data-refresh="{{ refresh }}" data-deny="{{ deny }}" data-level="{{ page_level }}">
 {% csrf_token %}

@@ -1,0 +1,21 @@
+{% extends "soc/base.html" %}{% load soc %}{% block content %}
+<div class="card"><h2>Audit Log</h2>
+<p class="note">Every sign-in, account change and SOC action, with who did it and from where (ISO 27001 A.8.15, CIS 8). Entries are append-only: they cannot be edited or deleted. Showing <b>{{ shown }}</b> of {{ total }} entries.</p>
+<form method="get" class="fb aud-f">
+<select name="actor" aria-label="Actor"><option value="">All actors</option>{% for a in actors %}<option value="{{ a }}"{% opt_selected a f.actor %}>{{ a }}</option>{% endfor %}</select>
+<input name="q" type="search" placeholder="Search action text" value="{{ f.q }}" aria-label="Search action text">
+<input name="target" placeholder="Target" value="{{ f.target }}" aria-label="Target">
+<input name="ip" placeholder="IP address" value="{{ f.ip }}" aria-label="IP address">
+<label class="note">From <input name="d0" type="date" value="{{ f.d0 }}"></label>
+<label class="note">To <input name="d1" type="date" value="{{ f.d1 }}"></label>
+<button class="btn pri" type="submit">Filter</button>
+{% if keep %}<a class="btn" href="{% url 'audit' %}">Clear</a>{% endif %}
+<a class="btn" href="{% url 'audit_export' %}{% if keep %}?{{ keep }}{% endif %}">Export CSV</a>
+</form>
+<div class="tbl"><table><tr><th>Time</th><th>Actor</th><th>IP</th><th>Target</th><th>Action</th></tr>
+{% for x in pg %}<tr><td style="white-space:nowrap">{{ x.t|date:"d M Y H:i:s" }}</td><td>{{ x.actor }}</td><td>{{ x.ip|default:"—" }}</td><td>{{ x.target|default:"—" }}</td><td>{{ x.action }}</td></tr>
+{% empty %}<tr><td colspan="5" class="note">No entries match.</td></tr>{% endfor %}</table></div>
+{% if pg.paginator.num_pages > 1 %}<div class="fb" style="margin-top:10px;align-items:center">{% if pg.has_previous %}<a class="btn" href="?page={{ pg.previous_page_number }}{% if keep %}&{{ keep }}{% endif %}">‹ Newer</a>{% endif %}<span class="note">Page {{ pg.number }} of {{ pg.paginator.num_pages }}</span>{% if pg.has_next %}<a class="btn" href="?page={{ pg.next_page_number }}{% if keep %}&{{ keep }}{% endif %}">Older ›</a>{% endif %}</div>{% endif %}
+<p class="note">Exports are recorded in this log too.</p>
+</div>
+{% endblock %}

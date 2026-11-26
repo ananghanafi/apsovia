@@ -653,6 +653,7 @@ def fire(m, f, n, ctx, backfill=False):
             ex.severity, ex.crit, changed = f["sev"], f["why"], True
             ex.hist = ex.hist + [[int(n.timestamp() * 1000), f["sev"]]]
             ex.read = False
+            ex.reads.all().delete()  # upgraded alert: unread again for everyone
             DetectionRule.objects.filter(idx=m).update(last=n)
             ex.save()
             if not backfill:

@@ -8,8 +8,9 @@
 # checks that the dump can be read back, and deletes dumps older than
 # $BACKUP_KEEP_DAYS days (default 14).
 #
-# The dump contains password hashes, MFA secrets and the audit log: keep the
-# folder private and do not commit or share it.
+# With BACKUP_ENCRYPTION_KEY set in .env the dump is encrypted (AES-256-GCM,
+# scripts/backup_crypt.py) and only the .dump.enc file is kept. Keep a copy of
+# that key in a password manager: without it the backups cannot be restored.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -25,6 +26,8 @@ PORT="$(envval POSTGRES_PORT)"; PORT="${PORT:-5432}"
 PW="$(envval POSTGRES_PASSWORD)"
 DIR="$(envval BACKUP_DIR)"; DIR="${DIR:-$HOME/APSOVIA-backups}"
 KEEP="$(envval BACKUP_KEEP_DAYS)"; KEEP="${KEEP:-14}"
+BKEY="$(envval BACKUP_ENCRYPTION_KEY)"
+PY="$ROOT/.venv/bin/python"
 
 umask 077
 mkdir -p "$DIR"
@@ -48,8 +51,23 @@ if ! "$PGBIN/pg_restore" --list "$OUT.part" > /dev/null; then
   exit 1
 fi
 mv "$OUT.part" "$OUT"
+if [ -n "$BKEY" ]; then
+  # Encrypt, prove the encrypted copy decrypts to the same bytes, then drop the plaintext.
+  if BACKUP_ENCRYPTION_KEY="$BKEY" "$PY" "$ROOT/scripts/backup_crypt.py" encrypt "$OUT" "$OUT.enc" \
+     && BACKUP_ENCRYPTION_KEY="$BKEY" "$PY" "$ROOT/scripts/backup_crypt.py" decrypt "$OUT.enc" "$OUT.check" \
+     && cmp -s "$OUT" "$OUT.check"; then
+    rm -f "$OUT" "$OUT.check"
+    OUT="$OUT.enc"
+  else
+    rm -f "$OUT" "$OUT.enc" "$OUT.check"
+    log "FAILED: encrypting the backup of $DB (no backup kept)"
+    exit 1
+  fi
+else
+  log "WARNING: BACKUP_ENCRYPTION_KEY not set, backup stored unencrypted"
+fi
 log "OK: $OUT ($(du -h "$OUT" | cut -f1))"
 
 # Retention: delete old dumps, but always keep the newest 3.
-find "$DIR" -name 'apsovia-*.dump' -type f -mtime +"$KEEP" -print0 \
+find "$DIR" -name 'apsovia-*.dump*' -type f -mtime +"$KEEP" -print0 \
   | xargs -0 ls -t 2>/dev/null | tail -n +4 | while read -r f; do rm -f "$f"; log "Deleted old backup $f"; done

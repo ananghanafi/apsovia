@@ -42,7 +42,7 @@
 <div class="lg-row"><a href="{% url 'login' %}">← Back to sign in</a>{% if backup %}<a href="{% url 'login_verify' %}">Use authenticator app</a>{% else %}<a href="{% url 'login_verify' %}?backup=1">Use a backup code</a>{% endif %}</div>
 </form>
 </main>
-<script>
+<script nonce="{{ csp_nonce }}">
 (function () {
   var box = document.querySelectorAll(".lg-otp-row input");
   box.forEach(function (el, i) {

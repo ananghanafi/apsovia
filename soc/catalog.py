@@ -9,7 +9,7 @@ TABS = [
     ("vuln", "Vulnerability Scan"), ("intel", "Threat Intel"), ("risk", "Risk"),
     ("mitre", "MITRE ATT&CK"), ("std0", "Standards · ISO/IEC 27001:2022"),
     ("std1", "Standards · NIST CSF 2.0"), ("std2", "Standards · CIS Controls v8"),
-    ("std3", "Standards · OWASP Top 10"), ("ir", "Incident Playbook"),
+    ("std3", "Standards · OWASP Top 10"), ("ir", "Incident Playbook"), ("audit", "Audit Log"),
 ]
 TAB_TITLE = dict(TABS)
 NAV_GROUPS = {"dashboard": "Summary", "flow": "Security flow", "iam": "Core features",
@@ -36,6 +36,7 @@ ICONS = {
     "risk": '<circle cx="12" cy="12" r="9"/><path d="M12 12l4-4M7 16h.01M12 6v.01M17 16h.01"/>',
     "intel": '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>',
     "cases": '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2M3 13h18"/>',
+    "audit": '<path d="M9 4h6l1 2h3v15H5V6h3z"/><path d="M9 11h6M9 15h6M9 19h3"/>',
     "account": '<circle cx="12" cy="8" r="4"/><path d="M4 21c.8-4 4-6 8-6s7.2 2 8 6"/>',
     "iam": '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.5-4 3.2-6 6.5-6"/><path d="M15 16l2.5 2.5L22 13"/>',
     "fw": '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 4v6M15 10v5M9 15v5"/>',

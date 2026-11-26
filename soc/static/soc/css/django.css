@@ -60,3 +60,4 @@ svg a .mhit{cursor:pointer}svg a:hover .mhit{fill:rgba(198,40,40,.18)}svg a:focu
 .eng i{width:8px;height:8px;border-radius:50%;background:var(--crit)}
 .eng.on{color:var(--mu)}.eng.on i{background:var(--ok);box-shadow:0 0 0 3px rgba(46,125,50,.18)}
 .simsw{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--mu);white-space:nowrap}
+.aud-f input,.aud-f select{min-height:36px}.aud-f label{display:flex;align-items:center;gap:6px}

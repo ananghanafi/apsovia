@@ -17,14 +17,24 @@ HOST="$(envval POSTGRES_HOST)"; HOST="${HOST:-localhost}"
 PORT="$(envval POSTGRES_PORT)"; PORT="${PORT:-5432}"
 PW="$(envval POSTGRES_PASSWORD)"
 DIR="$(envval BACKUP_DIR)"; DIR="${DIR:-$HOME/APSOVIA-backups}"
+BKEY="$(envval BACKUP_ENCRYPTION_KEY)"
+PY="$ROOT/.venv/bin/python"
 
 if [ $# -lt 1 ]; then
   echo "Backups in $DIR (newest first):"
-  ls -lt "$DIR"/apsovia-*.dump 2>/dev/null || echo "  (none)"
+  ls -lt "$DIR"/apsovia-*.dump* 2>/dev/null || echo "  (none)"
   exit 0
 fi
 FILE="$1"
 [ -f "$FILE" ] || { echo "No such file: $FILE"; exit 1; }
+if [[ "$FILE" == *.enc ]]; then
+  [ -n "$BKEY" ] || { echo "This backup is encrypted: set BACKUP_ENCRYPTION_KEY in .env"; exit 1; }
+  umask 077
+  PLAIN="$(mktemp "$DIR/.restore-XXXXXX")"
+  trap 'rm -f "$PLAIN"' EXIT
+  BACKUP_ENCRYPTION_KEY="$BKEY" "$PY" "$ROOT/scripts/backup_crypt.py" decrypt "$FILE" "$PLAIN"
+  FILE="$PLAIN"
+fi
 "$PGBIN/pg_restore" --list "$FILE" > /dev/null || { echo "Not a readable backup: $FILE"; exit 1; }
 
 echo "This replaces ALL data in database '$DB' on $HOST:$PORT with:"

@@ -432,3 +432,26 @@ class PasswordResetRequest(models.Model):
 
     class Meta:
         ordering = ["-created"]
+
+
+class PendingPasswordReset(models.Model):
+    """Self-service reset (authenticator/backup code) waiting out a cooling-off period.
+
+    Signing in with the current password cancels it, so a stolen phone alone cannot
+    take over an account. Admins can cancel or approve it early on the IAM page."""
+    user = models.OneToOneField("auth.User", on_delete=models.CASCADE, related_name="pending_reset")
+    password = models.CharField(max_length=256)  # already hashed (make_password)
+    method = models.CharField(max_length=32)
+    ip = models.GenericIPAddressField(null=True, blank=True)
+    created = models.DateTimeField(auto_now_add=True)
+    ready_at = models.DateTimeField()
+
+
+class AlertRead(models.Model):
+    """Per-user 'read' state for alerts and notifications."""
+    user = models.ForeignKey("auth.User", on_delete=models.CASCADE, related_name="alert_reads")
+    alert = models.ForeignKey(Alert, on_delete=models.CASCADE, related_name="reads")
+    t = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["user", "alert"], name="uniq_alert_read")]

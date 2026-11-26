@@ -467,16 +467,48 @@ class ForgotDeleteQrTests(TestCase):
         self.assertNotContains(r, "SSO")
         self.assertContains(r, 'href="/login/forgot/"')
 
-    def test_forgot_with_mfa_code_resets_password(self):
+    def _schedule(self):
         from soc import mfa
         p = self.an.soc
         p.mfa_enabled, p.mfa_secret = True, mfa.new_secret()
         p.save()
         code = mfa.code_at(p.mfa_secret, mfa.current_step())
-        r = self.client.post("/login/forgot/", {"username": "ana", "code": code,
-                                               "new_password1": "Brand-new-pass9", "new_password2": "Brand-new-pass9"})
-        self.assertRedirects(r, "/login/?reset=done", fetch_redirect_response=False)
+        return self.client.post("/login/forgot/", {"username": "ana", "code": code,
+                                                  "new_password1": "Brand-new-pass9", "new_password2": "Brand-new-pass9"})
+
+    def test_forgot_with_mfa_code_is_delayed(self):
         from django.contrib.auth import authenticate
+        from soc.models import PendingPasswordReset
+        r = self._schedule()
+        self.assertContains(r, "Password reset scheduled")
+        self.assertTrue(PendingPasswordReset.objects.filter(user=self.an).exists())
+        self.assertIsNone(authenticate(username="ana", password="Brand-new-pass9"))  # not yet
+        self.assertIsNotNone(authenticate(username="ana", password="Ana-pass-123!"))
+
+    def test_delayed_reset_applies_after_wait(self):
+        from django.contrib.auth import authenticate
+        from django.utils import timezone
+        from soc.models import PendingPasswordReset
+        self._schedule()
+        PendingPasswordReset.objects.update(ready_at=timezone.now())
+        r = self.client.post("/login/", {"username": "ana", "password": "Brand-new-pass9"})
+        self.assertEqual(r.status_code, 302)  # MFA step
+        self.assertIsNotNone(authenticate(username="ana", password="Brand-new-pass9"))
+        self.assertFalse(PendingPasswordReset.objects.exists())
+
+    def test_login_with_current_password_cancels_reset(self):
+        from soc.models import AuditLog, PendingPasswordReset
+        self._schedule()
+        self.client.post("/login/", {"username": "ana", "password": "Ana-pass-123!"})
+        self.assertFalse(PendingPasswordReset.objects.exists())
+        self.assertTrue(AuditLog.objects.filter(action__contains="cancelled").exists())
+
+    def test_admin_can_cancel_or_approve_scheduled_reset(self):
+        from django.contrib.auth import authenticate
+        self._schedule()
+        self.client.force_login(self.adm)
+        self.assertContains(self.client.get("/iam/"), "Scheduled password resets")
+        self.assertTrue(self.act(k="acct_rs_apply", a=self.an.pk).json()["ok"])
         self.assertIsNotNone(authenticate(username="ana", password="Brand-new-pass9"))
 
     def test_forgot_bad_code_and_weak_password(self):
@@ -669,3 +701,84 @@ class HardeningTests(TestCase):
         self.assertNotIn(sec, raw)
         p.refresh_from_db()
         self.assertEqual(p.mfa_secret, sec)
+
+
+
+class AlertReadTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        call_command("seed_demo", verbosity=0)
+        _no_mfa_policy()
+        from django.contrib.auth.models import User
+        cls.a = User.objects.create_superuser("a1", password="x")
+        cls.b = User.objects.create_superuser("b1", password="x")
+
+    def test_read_state_is_per_user_and_get_does_not_write(self):
+        from soc.models import AlertRead
+        from soc.views import unread_count
+        al = Alert.objects.filter(t__gte=E.now() - E.timedelta(days=7), t__lte=E.now()).first()
+        self.client.force_login(self.a)
+        self.client.get(f"/alerts/?sel={al.code}")
+        self.client.get(f"/partials/notifications/?sel={al.code}")
+        self.assertFalse(AlertRead.objects.exists())  # GET never marks read
+        before_b = unread_count(self.b)
+        r = self.client.post("/api/act/", json.dumps({"k": "nread", "a": al.code}), content_type="application/json").json()
+        self.assertTrue(r["ok"])
+        self.assertEqual(unread_count(self.b), before_b)  # other users unaffected
+        self.assertEqual(unread_count(self.a), before_b - 1)
+
+
+class AuditPageAndHeadersTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        from django.contrib.auth.models import User
+        from soc.models import Profile, Setting
+        Setting.put("zt", {})
+        cls.adm = User.objects.create_user("boss", password="x")
+        Profile.objects.create(user=cls.adm, role="Admin")
+        cls.vw = User.objects.create_user("vw", password="x")
+        Profile.objects.create(user=cls.vw, role="Viewer")
+        from soc.audit import acting
+        from soc.services.engine import aud
+        with acting("boss", "10.0.0.5"):
+            aud("Block IP 203.0.113.9", target="203.0.113.9")
+        with acting("ana", "10.0.0.6"):
+            aud('=HYPERLINK("http://evil")', target="x")
+
+    def test_audit_page_filters(self):
+        self.client.force_login(self.adm)
+        r = self.client.get("/audit/?actor=boss")
+        self.assertContains(r, "Block IP 203.0.113.9")
+        self.assertNotContains(r, "HYPERLINK")
+        r = self.client.get("/audit/?ip=10.0.0.6")
+        self.assertContains(r, "HYPERLINK")
+
+    def test_audit_export_is_logged_and_formula_safe(self):
+        from soc.models import AuditLog
+        self.client.force_login(self.adm)
+        r = self.client.get("/audit/export/")
+        body = r.content.decode()
+        self.assertIn("'=HYPERLINK", body)
+        self.assertTrue(AuditLog.objects.filter(action__startswith="Audit log exported", actor="boss").exists())
+
+    def test_viewer_cannot_open_audit(self):
+        self.client.force_login(self.vw)
+        self.assertEqual(self.client.get("/audit/").status_code, 403)
+        self.assertEqual(self.client.get("/audit/export/").status_code, 403)
+
+    def test_security_headers_and_nonce(self):
+        r = self.client.get("/login/")
+        csp = r["Content-Security-Policy"]
+        self.assertIn("script-src 'self' 'nonce-", csp)
+        self.assertIn("frame-ancestors 'none'", csp)
+        self.assertIn("Permissions-Policy", r)
+        self.client.force_login(self.adm)
+        r = self.client.get("/audit/")
+        nonce = r.wsgi_request.csp_nonce
+        self.assertIn(f'<script nonce="{nonce}">', r.content.decode())
+        self.assertIn(f"'nonce-{nonce}'", r["Content-Security-Policy"])
+        self.assertNotIn("onclick=", self.client.get("/verify/").content.decode())
+
+    def test_csrf_cookie_http_only(self):
+        from django.conf import settings
+        self.assertTrue(settings.CSRF_COOKIE_HTTPONLY)

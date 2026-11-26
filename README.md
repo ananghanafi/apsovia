@@ -113,3 +113,11 @@ The header shows **Engine running** or **Engine offline**. Browsers only poll `/
 - **Idle sign-out.** Users are signed out after `SESSION_IDLE_MINUTES` (default 30) without activity. Background polling does not count as activity.
 - **Lockout counters** live in the database cache table `apsovia_cache`, created with `python manage.py createcachetable`.
 - **MFA secrets** are encrypted at rest with `MFA_ENCRYPTION_KEY` from `.env`, using Fernet. Back up this key separately, for example in a password manager. Database backups do not contain it, and without it every MFA user needs an MFA reset.
+
+## Security additions (round 3)
+
+- **Delayed self-service reset.** A password reset made with an authenticator or backup code takes effect after `RESET_DELAY_MINUTES` (default 60). Signing in with the current password cancels it. Admins can cancel it or approve it early under "Scheduled password resets" on the IAM page.
+- **Per-user read state.** Read state for alerts and notifications is kept per user, in the `AlertRead` model. Opening an alert or notification never changes data through GET: the browser marks it read with a POST action (`nread`).
+- **Audit Log page** (`/audit/`) for the roles with Audit access (Admin, Analyst). It filters by actor, IP, target, text and date, and exports CSV. Cells are guarded against spreadsheet formula injection, and every export is itself audited.
+- **Browser security headers.** Content-Security-Policy with a per-request script nonce (`soc/security.py`), Permissions-Policy, and an HttpOnly CSRF cookie.
+- **Encrypted backups.** When `BACKUP_ENCRYPTION_KEY` is set, `scripts/backup_db.sh` encrypts each dump with AES-256-GCM (`scripts/backup_crypt.py`) and keeps only the `.dump.enc` file. `scripts/restore_db.sh` decrypts it to a temporary file. Store the key in a password manager, separate from the backups.

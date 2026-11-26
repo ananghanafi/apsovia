@@ -101,6 +101,33 @@ def _finish(request, user, remember, nxt, via_mfa):
     return redirect(_safe_next(request, nxt) or home_url(user))
 
 
+def apply_pending_reset(username):
+    """Make a scheduled self-service reset take effect once its cooling-off period has passed."""
+    from soc.models import PendingPasswordReset
+    from soc.services.engine import aud
+    x = PendingPasswordReset.objects.select_related("user").filter(
+        user__username=username, ready_at__lte=timezone.now()).first()
+    if not x:
+        return False
+    u = x.user
+    u.password = x.password
+    u.save(update_fields=["password"])
+    x.delete()
+    end_sessions(user=u)
+    with acting("system", None):
+        aud(f"Scheduled password reset applied for {u.username} (requested via {x.method} from {x.ip})", target=u.username)
+    return True
+
+
+def cancel_pending_reset(user, why):
+    from soc.models import PendingPasswordReset
+    from soc.services.engine import aud
+    n, _ = PendingPasswordReset.objects.filter(user=user).delete()
+    if n:
+        aud(f"Scheduled password reset for {user.username} cancelled: {why}", target=user.username)
+    return bool(n)
+
+
 # ------------------------------------------------------------------ views
 def login_view(request):
     if request.user.is_authenticated:
@@ -122,9 +149,11 @@ def login_view(request):
             ctx["locked"] = True
         else:
             pw = request.POST.get("password", "")
+            apply_pending_reset(u)
             user = authenticate(request, username=u, password=pw)
             if user is not None:
                 cache.delete(_key(u))
+                cancel_pending_reset(user, "signed in with the current password")
                 remember = bool(request.POST.get("remember"))
                 if profile(user).mfa_enabled:
                     request.session["pre_mfa"] = {"uid": user.pk, "t": time.time(), "remember": remember, "next": nxt}
@@ -221,18 +250,25 @@ def forgot_view(request):
                     except ValidationError as e:
                         ctx["pw_errors"] = list(e.messages)
                 if not ctx["pw_errors"]:
+                    from datetime import timedelta
+                    from django.contrib.auth.hashers import make_password
+                    from soc.models import PendingPasswordReset
                     if st:
                         p.mfa_last_step = st
                     else:
                         p.backup_codes = rest
                     p.save()
-                    user.set_password(p1)
-                    user.save()
-                    end_sessions(user=user)
+                    method = "MFA code" if st else "backup code"
+                    ready = timezone.now() + timedelta(minutes=settings.RESET_DELAY_MINUTES)
+                    PendingPasswordReset.objects.update_or_create(
+                        user=user, defaults={"password": make_password(p1), "method": method,
+                                             "ip": client_ip(request), "ready_at": ready})
                     cache.delete(_key(un))
-                    PasswordResetRequest.objects.filter(user=user).delete()
-                    aud(f"Password reset (self-service, {'MFA code' if st else 'backup code'}): {un} from {client_ip(request)}", target=un)
-                    return redirect(reverse("login") + "?reset=done")
+                    aud(f"Password reset scheduled (self-service, {method}) for {un}, effective "
+                        f"{timezone.localtime(ready):%H:%M} unless cancelled", target=un)
+                    ctx["scheduled"] = timezone.localtime(ready)
+                    ctx["delay"] = settings.RESET_DELAY_MINUTES
+                    return render(request, "soc/auth/forgot.html", ctx)
             else:
                 left = _fail(un)
                 ctx["locked"] = left <= 0

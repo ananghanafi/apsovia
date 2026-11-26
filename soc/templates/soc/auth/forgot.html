@@ -17,7 +17,10 @@
 <h1 class="lg-name">APSOVIA</h1>
 <div class="lg-sub">Reset your password</div>
 </div>
-{% if sent %}
+{% if scheduled %}
+<div class="lg-alert lg-info" role="status"><span><b>Password reset scheduled.</b> Your new password works from <b>{{ scheduled|time:"H:i" }}</b> (in {{ delay }} minutes). Until then your current password still works. If you did not ask for this, sign in with your current password to cancel it, and tell your administrator.</span></div>
+<a class="lg-btn" style="display:grid;place-items:center;text-decoration:none" href="{% url 'login' %}">Back to sign in</a>
+{% elif sent %}
 <div class="lg-alert lg-info" role="status"><span><b>Request sent.</b> If this account exists, an administrator has been asked to reset its password. They will contact you with a temporary password.</span></div>
 <a class="lg-btn" style="display:grid;place-items:center;text-decoration:none" href="{% url 'login' %}">Back to sign in</a>
 {% else %}
@@ -28,7 +31,7 @@
 {% elif pw_errors %}
 <div class="lg-alert" role="alert"><span>{% for e in pw_errors %}{{ e }}{% if not forloop.last %}<br>{% endif %}{% endfor %}</span></div>
 {% endif %}
-<p class="lg-p" style="margin:0"><b>Have MFA?</b> Enter a code from your authenticator app (or a backup code) and choose a new password. <b>No MFA?</b> Leave the code empty: your administrator will get a reset request.</p>
+<p class="lg-p" style="margin:0"><b>Have MFA?</b> Enter a code from your authenticator app (or a backup code) and choose a new password. For your safety it takes effect after a short waiting period. <b>No MFA?</b> Leave the code empty: your administrator will get a reset request.</p>
 <div class="lg-f"><label for="id_username">Username</label><input id="id_username" name="username" type="text" autocomplete="username" required value="{{ username }}"{% if locked %} disabled{% else %} autofocus{% endif %}></div>
 <div class="lg-f"><label for="id_code">Authenticator or backup code <span style="font-weight:400">(optional)</span></label><input id="id_code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="123456 or xxxx-xxxx"{% if error %} aria-invalid="true"{% endif %}{% if locked %} disabled{% endif %}></div>
 <div class="lg-f"><label for="id_p1">New password</label><input id="id_p1" name="new_password1" type="password" autocomplete="new-password"{% if pw_errors %} aria-invalid="true"{% endif %}{% if locked %} disabled{% endif %}></div>

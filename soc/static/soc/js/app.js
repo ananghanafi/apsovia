@@ -91,6 +91,7 @@
       if (ac.dataset.confirm && !window.confirm(ac.dataset.confirm)) return;
       run(collect(ac)); return;
     }
+    if (t.closest("[data-print]")) { window.print(); return; }
     var cp = t.closest("[data-copy]");
     if (cp) { try { navigator.clipboard.writeText(cp.dataset.copy).then(function () { flash("Copied"); }); } catch (x) {} return; }
     var gr = t.closest("[data-gen-report]");
@@ -154,7 +155,9 @@
     if (k === "keep") { var g = e.target.closest('[data-n="go"]'); if (!g) return; n = g; k = "go"; }
     if (k === "go") { location.href = "/alerts/?sel=" + encodeURIComponent(n.dataset.id) + "#det"; return; }
     if (k === "all") { post("/api/act/", { k: "nall" }).then(loadNotif); return; }
-    nsel = nsel === k ? null : k; loadNotif();
+    nsel = nsel === k ? null : k;
+    if (nsel) { post("/api/act/", { k: "nread", a: nsel }).then(function (r) { if (r && r.unread !== undefined) setBadge(r.unread); loadNotif(); }); return; }
+    loadNotif();
   }
 
   /* ---------------- standards flyout ---------------- */
@@ -303,8 +306,14 @@
     if (e.key === "Escape" && barSel) closeBar();
   });
 
+  function markOpenAlert() {
+    var d = $("#det[data-unread]"); if (!d) return;
+    var code = d.dataset.unread; d.removeAttribute("data-unread");
+    post("/api/act/", { k: "nread", a: code }).then(function (r) { if (r && r.unread !== undefined) setBadge(r.unread); });
+  }
   function initPage() {
     reopenBar();
+    markOpenAlert();
     lockDenied();
     bindFilters(); bindDlp(); if (enc) drawEnc(null); second();
     if (location.hash && !initPage.done) { var t = document.querySelector(location.hash); if (t) t.scrollIntoView({ block: "start" }); }

@@ -46,6 +46,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'soc.security.SecurityHeadersMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -66,6 +67,7 @@ TEMPLATES = [
             'context_processors': [
                 'django.template.context_processors.request',
                 'django.contrib.auth.context_processors.auth',
+                'soc.security.csp_nonce',
                 'django.contrib.messages.context_processors.messages',
             ],
         },
@@ -135,7 +137,7 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 SESSION_ENGINE = 'django.contrib.sessions.backends.db'
 SECURE_CONTENT_TYPE_NOSNIFF = True
 X_FRAME_OPTIONS = 'DENY'
-CSRF_COOKIE_HTTPONLY = False
+CSRF_COOKIE_HTTPONLY = True  # JS reads the token from the page, not the cookie
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 
 # Authentication
@@ -161,3 +163,7 @@ CACHES = {
         'LOCATION': 'apsovia_cache',
     }
 }
+
+# Self-service password reset (authenticator/backup code) takes effect after this delay.
+# Signing in with the current password during the delay cancels it.
+RESET_DELAY_MINUTES = int(os.getenv('RESET_DELAY_MINUTES', '60'))
