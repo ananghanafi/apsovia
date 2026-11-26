@@ -37,7 +37,7 @@ random staged attacks are written to PostgreSQL, and the engine evaluates the ru
 alerts, opens incidents, auto-executes low-risk responses after 8 s and verifies them after 25 s.
 With Live off, the engine still processes pending events and SLA timers, but no new traffic is generated.
 
-For production, run behind gunicorn/uvicorn with `DJANGO_DEBUG=0`, `collectstatic`, and
+For production, run behind gunicorn/uvicorn with `DJANGO_DEBUG=0` (set `DJANGO_TRUSTED_PROXIES` if a reverse proxy sits in front, so per-IP limits see real client addresses), `collectstatic`, and
 add authentication (the reference has none, so this build keeps the single "Analyst" persona).
 
 ## Sign-in

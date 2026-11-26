@@ -10,6 +10,7 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/5.2/ref/settings/
 """
 
+import ipaddress
 import os
 import sys
 from pathlib import Path
@@ -197,3 +198,12 @@ if not (DEBUG or TESTING):
     if os.getenv('DJANGO_BEHIND_PROXY', '0') == '1':
         SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
     CSRF_TRUSTED_ORIGINS = [o for o in os.getenv('DJANGO_CSRF_TRUSTED_ORIGINS', '').split(',') if o]
+
+# Reverse proxies whose X-Forwarded-For header may be believed when working out the client IP
+# (used for the per-IP sign-in limit and the audit log). Comma-separated IPs or CIDR ranges.
+# Empty (default) = ignore the header and use the socket address, which cannot be spoofed.
+try:
+    TRUSTED_PROXIES = [ipaddress.ip_network(x.strip(), strict=False)
+                       for x in os.getenv('DJANGO_TRUSTED_PROXIES', '').split(',') if x.strip()]
+except ValueError as e:
+    raise ImproperlyConfigured(f'DJANGO_TRUSTED_PROXIES is not a list of IPs/CIDR ranges: {e}')

@@ -731,6 +731,20 @@ class HardeningTests(TestCase):
         self.client.post("/login/", {"username": "ana", "password": "wrong"})
         self.assertEqual(cache.get("login-fail:ana"), 1)
 
+    def test_client_ip_ignores_forwarded_header_unless_proxy_is_trusted(self):
+        import ipaddress
+        from django.test import RequestFactory, override_settings
+        from soc.auth import client_ip
+        rf = RequestFactory()
+        spoof = rf.get("/", REMOTE_ADDR="198.51.100.7", HTTP_X_FORWARDED_FOR="1.2.3.4")
+        self.assertEqual(client_ip(spoof), "198.51.100.7")  # default: header ignored
+        with override_settings(TRUSTED_PROXIES=[ipaddress.ip_network("10.0.0.0/8")]):
+            self.assertEqual(client_ip(spoof), "198.51.100.7")  # caller is not a trusted proxy
+            via = rf.get("/", REMOTE_ADDR="10.0.0.2", HTTP_X_FORWARDED_FOR="9.9.9.9, 203.0.113.5, 10.0.0.9")
+            self.assertEqual(client_ip(via), "203.0.113.5")  # the client's own forged 9.9.9.9 is not used
+            bad = rf.get("/", REMOTE_ADDR="10.0.0.2", HTTP_X_FORWARDED_FOR="not-an-ip")
+            self.assertEqual(client_ip(bad), "10.0.0.2")
+
     def test_mfa_secret_encrypted_at_rest(self):
         from django.db import connection
         from soc import mfa

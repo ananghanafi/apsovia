@@ -1,4 +1,5 @@
 """Sign-in (password + TOTP MFA), sign-out, session tracking and the access middleware."""
+import ipaddress
 import time
 from contextlib import contextmanager
 
@@ -93,8 +94,30 @@ def _locked(username):
     return cache.get(_key(username), 0) >= MAX_ATTEMPTS
 
 
+def _trusted(ip):
+    return any(ip in net for net in settings.TRUSTED_PROXIES)
+
+
 def client_ip(request):
-    return request.META.get("REMOTE_ADDR")
+    """The client's address. X-Forwarded-For is believed only when the request really came from a
+    configured trusted proxy (DJANGO_TRUSTED_PROXIES); then the right-most address that is not itself a
+    trusted proxy is used, so a client cannot choose its own IP by sending the header."""
+    remote = request.META.get("REMOTE_ADDR")
+    if not settings.TRUSTED_PROXIES or not remote:
+        return remote
+    try:
+        if not _trusted(ipaddress.ip_address(remote)):
+            return remote
+        for part in reversed(request.META.get("HTTP_X_FORWARDED_FOR", "").split(",")):
+            part = part.strip()
+            if not part:
+                continue
+            addr = ipaddress.ip_address(part)
+            if not _trusted(addr):
+                return str(addr)
+    except ValueError:
+        return remote  # malformed header: do not let it pick the key
+    return remote
 
 
 def profile(user):
