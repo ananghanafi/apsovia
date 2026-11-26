@@ -190,10 +190,10 @@ class KpiTests(TestCase):
     def test_cards_link_and_explain(self):
         self.client.force_login(self.admin)
         r = self.client.get("/")
-        for h in ('href="/events/?ek=blk"', 'href="/events/?ek=mal"', 'href="/vuln/"', 'href="/events/?ek=sus"'):
+        for h in ('href="/events/?ek=blk&amp;t0=', 'href="/events/?ek=mal&amp;t0=', 'href="/vuln/"', 'href="/events/?ek=sus&amp;t0='):
             self.assertContains(r, h)
         self.assertContains(r, "open now")
-        self.assertContains(r, 'title="Events blocked by the firewall')
+        self.assertContains(r, 'title="Every event a defence stopped')
 
     def test_events_category_filter(self):
         from soc.views import KPI_Q
@@ -205,7 +205,7 @@ class KpiTests(TestCase):
         self.client.force_login(self.vw)
         r = self.client.get("/")
         self.assertContains(r, 'href="/vuln/"')
-        self.assertContains(r, 'href="/events/?ek=blk"')
+        self.assertContains(r, 'href="/events/?ek=blk&amp;t0=')
 
 
 class AttackChartTests(TestCase):
@@ -862,3 +862,36 @@ class Round4Tests(TestCase):
         self.assertTrue(AuditLog.objects.filter(action__startswith=f"IP {spray} blocked").exists())
         r = self.client.post("/login/", {"username": "user24", "password": "Some-pass-123!"}, REMOTE_ADDR="192.0.2.10")
         self.assertEqual(r.status_code, 302)  # other networks are unaffected
+
+
+
+class ConsistencyTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        call_command("seed_demo", verbosity=0)
+        _no_mfa_policy()
+        from django.contrib.auth.models import User
+        cls.adm = User.objects.create_superuser("adm", password="x")
+
+    def test_blocked_attacks_equals_blocked_in_total_card(self):
+        import html, re
+        call_command("run_engine", once=True)
+        self.client.force_login(self.adm)
+        r = self.client.get("/")
+        kpi = next(k for k in r.context["kpis"] if k["title"] == "Blocked Attacks")
+        body = r.content.decode()
+        blocked = re.search(r'</i>Blocked<span class="lgc">([\d,]+)</span>', body).group(1)
+        self.assertEqual(f"{kpi['v']:,}", blocked)
+        self.assertEqual(self.client.get(html.unescape(kpi["href"])).context["shown"], kpi["v"])
+
+    def test_deny_events_are_always_blocked(self):
+        from soc.services.engine import build_event, finalize
+        self.assertTrue(finalize(build_event("fw_deny", E.now(), ip="198.51.100.4")).blocked)
+        self.assertFalse(SecurityEvent.objects.filter(ev__in=["fw_deny", "waf_block"], blocked=False).exists())
+
+    def test_simulator_switch_reports_state(self):
+        self.client.force_login(self.adm)
+        r = self.client.post("/api/act/", json.dumps({"k": "sim_toggle"}), content_type="application/json").json()
+        self.assertTrue(r["ok"])
+        self.assertIn("sim_on", r)
+        self.assertTrue(r["norefresh"])

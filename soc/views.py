@@ -100,7 +100,8 @@ def _pct(a, b):
 
 # Dashboard KPI cards: category -> event filter (also used by the Events page "ek" filter).
 KPI_Q = {
-    "blk": Q(blocked=True, ev__in=["waf_sqli", "waf_web", "traffic_spike", "ips_alert", "fw_deny", "port_scan"]) | Q(ev__in=["fw_deny", "waf_block"]),
+    # Same definition as "Blocked" in Total Security Events: every event a defence stopped.
+    "blk": Q(blocked=True),
     "mal": Q(ev__in=["malware_detect", "file_encrypt"]),
     "sus": Q(ev__in=["login_failed", "login_anomaly"]),
 }
@@ -108,7 +109,8 @@ KPI_Q["atk"] = Q(ev__in=["waf_sqli", "waf_web", "traffic_spike", "svc_down"])  #
 KPI_NAME = {"blk": "Blocked attacks", "mal": "Malware", "sus": "Suspicious logins", "atk": "Web & DDoS attacks"}
 KPI_META = [
     ("blk", "Blocked Attacks", "--low", "events",
-     "Events blocked by the firewall, WAF or IPS in the last 7 days. Change compares the last 24 h with the 24 h before."),
+     "Every event a defence stopped in the last 7 days: firewall, WAF, IPS, account lockout and malware quarantine. "
+     "Same number as Blocked in Total Security Events. Change compares the last 24 h with the 24 h before."),
     ("mal", "Malware Detected", "--crit", "events",
      "Malware and file-encryption (ransomware) detections in the last 7 days. Change compares the last 24 h with the 24 h before."),
     ("vul", "Vulnerabilities Found", "--high", "vuln",
@@ -119,7 +121,7 @@ KPI_META = [
 
 
 def dashboard(request):
-    n = timezone.now()
+    n = timezone.now().replace(microsecond=0)  # whole seconds: links carry t0/t1 in seconds
     d7 = n - timedelta(days=7)
     midnight = timezone.localtime(n).replace(hour=0, minute=0, second=0, microsecond=0)
     ev = SecurityEvent.objects
@@ -131,9 +133,9 @@ def dashboard(request):
             foot = "open now"
         else:
             base_qs, tf = ev.filter(KPI_Q[k]), "t"
-            total = base_qs.filter(t__gte=d7, t__lte=n).count()
+            total = base_qs.filter(t__gte=d7, t__lt=n).count()
             foot = "7 days"
-        qs = base_qs.filter(**{tf + "__lte": n})
+        qs = base_qs.filter(**{tf + "__lt": n})
         today = qs.filter(**{tf + "__gte": midnight}).count()
         last = qs.filter(**{tf + "__gte": n - timedelta(days=1)}).count()
         prev = qs.filter(**{tf + "__gte": n - timedelta(days=2), tf + "__lt": n - timedelta(days=1)}).count()
@@ -141,7 +143,7 @@ def dashboard(request):
         sp = [qs.filter(**{tf + "__gte": edges[i], tf + "__lt": edges[i + 1]}).count() for i in range(12)]
         href = None
         if rbac.can_read(request.user, rbac.TAB_RES[href_tab]):
-            href = reverse(href_tab) + (f"?ek={k}" if href_tab == "events" else "")
+            href = reverse(href_tab) + (f"?ek={k}&t0={int(d7.timestamp())}&t1={int(n.timestamp())}" if href_tab == "events" else "")
         kpis.append({"title": title, "v": total, "delta": f"{_pct(last, prev)}%", "up": last >= prev, "color": color,
                      "today": today, "foot": foot, "href": href, "tip": tip,
                      "spark": CH.spark(sp if any(sp) else [0, 0], color)})
@@ -158,7 +160,7 @@ def dashboard(request):
         AL.append(timezone.localtime(e).strftime("%d/%m"))
     AK = [["sql", "SQL Injection", "--ac"], ["xss", "XSS", "--crit"], ["ddos", "DDoS", "--color-accent"]]
     # top threat sources
-    ext = ev.filter(t__gte=d7, t__lte=n).exclude(cc__in=["ID", "XX", ""])
+    ext = ev.filter(t__gte=d7, t__lt=n).exclude(cc__in=["ID", "XX", ""])
     cc = list(ext.order_by().values("cc").annotate(c=Count("id")).order_by("-c")[:5])
     tot = ext.count() or 1  # share of ALL external (non-Indonesian) events, not just the top 5
     can_ev = rbac.can_read(request.user, "SIEM")
@@ -170,7 +172,7 @@ def dashboard(request):
         s["heat"] = CH.heat(s["p"] / pmax * 40)  # bar length relative to the top country
     map_src = [(CH.CC_POS.get(s["cc"], (30, 12)), s) for s in sources]
     # total security events (blocked vs not blocked), last 7 days
-    e7 = ev.filter(t__gte=d7, t__lte=n)
+    e7 = ev.filter(t__gte=d7, t__lt=n)
     ev_tot = e7.count()
     ev_blk = e7.filter(blocked=True).count()
     ev_ok = ev_tot - ev_blk
@@ -1607,7 +1609,8 @@ def a_sim_toggle(r, d):
     on = not Setting.get("sim_on", True)
     Setting.put("sim_on", on)
     E.aud(f"Demo traffic simulator {'started' if on else 'stopped'}", target="simulator")
-    return f"Simulator {'on' if on else 'off'}"
+    return {"flash": f"Simulator {'on: simulated traffic starts within a second' if on else 'off: no new simulated traffic'}",
+            "norefresh": True, "sim_on": on}
 
 
 ACTIONS = {k[2:]: v for k, v in globals().items() if k.startswith("a_") and callable(v)}

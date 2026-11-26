@@ -69,13 +69,17 @@
     });
     return d;
   }
+  /* Resolves true when the server accepted the action, false otherwise. */
   function run(d) {
     return post("/api/act/", d).then(function (r) {
       if (r.flash) flash(r.flash);
-      if (r.redirect) { location.href = r.redirect; return; }
-      if (!r.norefresh) return refreshMain(true);
-    }).catch(function () { flash("Request failed"); });
+      if (r.redirect) { location.href = r.redirect; return true; }
+      if (r.ok === false) return false;
+      if (!r.norefresh) return refreshMain(true).then(function () { return true; });
+      return true;
+    }).catch(function () { flash("Request failed"); return false; });
   }
+  function setSw(el, on) { el.classList.toggle("on", on); el.setAttribute("aria-pressed", on ? "true" : "false"); }
 
   document.addEventListener("click", function (e) {
     var t = e.target;
@@ -89,6 +93,12 @@
     if (ac && !ac.disabled && ac.tagName !== "SELECT") {
       e.preventDefault();
       if (ac.dataset.confirm && !window.confirm(ac.dataset.confirm)) return;
+      if (ac.classList.contains("sw")) {  // switches flip at once; undone if the server refuses
+        var was = ac.classList.contains("on");
+        setSw(ac, !was);
+        run(collect(ac)).then(function (ok) { if (!ok) setSw(ac, was); });
+        return;
+      }
       run(collect(ac)); return;
     }
     if (t.closest("[data-print]")) { window.print(); return; }

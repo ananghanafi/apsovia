@@ -114,11 +114,14 @@ EVD = {"login_failed": ("AD", "low"), "login_success": ("AD", "info"), "waf_sqli
        "dns_query": ("Wazuh", "info")}
 
 
+BLOCK_EVENTS = ("fw_deny", "waf_block")  # deny/block records are blocked events by definition
+
+
 def build_event(ev, t=None, **o):
     src, sev = EVD[ev]
     e = SecurityEvent(t=t or now(), ev=ev, src=src, sev=sev, ip=o.get("ip", ""), user=o.get("user", ""),
                       host=o.get("host", ""), cc=o.get("cc", "ID"), port=o.get("port", 0), n=o.get("n", 1),
-                      x=o.get("x", 0), fl=o.get("fl", {}), msg=o.get("msg", ""))
+                      x=o.get("x", 0), fl=o.get("fl", {}), msg=o.get("msg", ""), blocked=ev in BLOCK_EVENTS)
     return e
 
 
@@ -126,6 +129,8 @@ def finalize(e, bl_set=None):
     bl = (e.ip in bl_set) if bl_set is not None else is_bl(e.ip)
     if e.ip and bl and e.ev in C.ATKEV:
         e.ev, e.src, e.sev, e.blocked = "fw_deny", "Firewall", "low", True
+    if e.ev in BLOCK_EVENTS:  # a deny/block record is itself a blocked event
+        e.blocked = True
     e.msg = _ev_msg(e)
     e.code = "EV-%d" % Counter.next("ev")
     return e

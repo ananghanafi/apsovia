@@ -2,7 +2,7 @@
 
 **Tanggal:** 26 November 2026
 **Cakupan:** semua perubahan setelah konsol SOC selesai dibangun ulang dengan Django + PostgreSQL.
-**Status uji:** 63 tes otomatis lulus (`python manage.py test soc`).
+**Status uji:** 66 tes otomatis lulus (`python manage.py test soc`).
 
 **Pembaruan terbaru:** bagian 11, yaitu perbaikan nomor 1–4 dari screening ketiga dan penghapusan backup lama yang tidak terenkripsi.
 
@@ -195,6 +195,15 @@ Penghitung gagal login dan gagal kode MFA sekarang disimpan di tabel cache Postg
 **Backup lama dihapus:** `apsovia-20261126-111103.dump` dan `apsovia-20261126-114354.dump`, yang belum terenkripsi dan berisi rahasia MFA dalam teks biasa, dihapus atas persetujuan pemilik sistem. Sebelum dihapus, backup terenkripsi penggantinya sudah dipastikan bisa didekripsi dan dibaca.
 
 **Catatan:** kalau nanti APSOVIA dipasang di belakang nginx atau proxy, IP klien harus diambil dari header proxy. Kalau tidak, semua pengguna akan tercatat dengan satu IP, dan batas per IP bisa memblokir semua orang sekaligus.
+
+---
+
+## 12. Perbaikan bug yang dilaporkan pengguna (commit kelima)
+
+| Bug | Penyebab | Perbaikan |
+|---|---|---|
+| Switch **Simulator** tidak langsung berubah warna saat diklik | Server langsung menyimpan status baru, tapi setelah aksi berhasil, browser hanya me-refresh area konten, bukan header. Switch baru terlihat berubah setelah pindah halaman. | Semua switch sekarang **langsung berubah** saat diklik, dan dikembalikan ke posisi semula kalau server menolak. Pesan juga menjelaskan efeknya ("simulated traffic starts within a second"). |
+| Card **Blocked Attacks** (5.137) tidak sama dengan **Blocked** di Total Security Events (4.232) | 1) **Bug data:** event `fw_deny`/`waf_block` dari simulator dan `seed_demo` tersimpan sebagai "tidak diblokir", padahal event itu sendiri adalah pemblokiran (1.183 event). 2) **Definisi berbeda:** Total ikut menghitung login brute-force yang dihentikan dan malware yang dikarantina, sedangkan Blocked Attacks tidak. | Event penolakan selalu ditandai diblokir sejak dibuat, dan data lama diperbaiki lewat migrasi (setelah backup). Blocked Attacks sekarang memakai definisi yang **sama** dengan bagian Blocked: semua event yang dihentikan pertahanan. Jendela waktu dashboard dibulatkan ke detik, sehingga angka card dan daftar event dari link-nya juga sama persis. Di data asli: **5.415 = 5.415**. |
 
 ---
 
