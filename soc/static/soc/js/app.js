@@ -171,6 +171,28 @@
   }
 
   /* ---------------- standards flyout ---------------- */
+  /* ---------------- collapsible sidebar ---------------- */
+  var html = document.documentElement, sbtg = $("#sbtg");
+  function syncSidebar() {
+    var c = html.classList.contains("sb-c");
+    if (!sbtg) return;
+    sbtg.setAttribute("aria-expanded", c ? "false" : "true");
+    sbtg.setAttribute("aria-label", c ? "Expand sidebar" : "Collapse sidebar");
+  }
+  function toggleSidebar() {
+    if ($(".fly")) closeFly();
+    var c = html.classList.toggle("sb-c");
+    try { localStorage.setItem("apsovia-sidebar", c ? "collapsed" : "expanded"); } catch (x) {}
+    syncSidebar();
+  }
+  if (sbtg) { sbtg.addEventListener("click", toggleSidebar); syncSidebar(); }
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "[" || e.ctrlKey || e.metaKey || e.altKey) return;
+    var a = document.activeElement;
+    if (a && (/^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName) || a.isContentEditable)) return;
+    e.preventDefault(); toggleSidebar();
+  });
+
   function toggleFly(btn) {
     var f = $(".fly");
     if (!f.hidden) { closeFly(); return; }

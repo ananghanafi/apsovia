@@ -61,3 +61,35 @@ svg a .mhit{cursor:pointer}svg a:hover .mhit{fill:rgba(198,40,40,.18)}svg a:focu
 .eng.on{color:var(--mu)}.eng.on i{background:var(--ok);box-shadow:0 0 0 3px rgba(46,125,50,.18)}
 .simsw{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--mu);white-space:nowrap}
 .aud-f input,.aud-f select{min-height:36px}.aud-f label{display:flex;align-items:center;gap:6px}
+/* ---------------- collapsible sidebar (html.sb-c = collapsed) ---------------- */
+aside{transition:width .2s ease,padding .2s ease}
+.sb-tg{margin-left:auto;width:32px;height:32px;flex:none;display:grid;place-items:center;border-radius:9px;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.08);color:#fff;cursor:pointer}
+.sb-tg:hover{background:rgba(255,255,255,.16)}
+.sb-tg:focus-visible,nav button:focus-visible{outline:2px solid #F5A623;outline-offset:2px}
+.sb-tg svg{transition:transform .2s ease}
+html.sb-c aside{width:76px;padding:22px 10px}
+html.sb-c .brand{flex-direction:column;gap:12px}
+html.sb-c .sb-tg svg{transform:rotate(180deg)}
+/* labels stay readable for screen readers, only visually hidden */
+html.sb-c .sb-txt,html.sb-c nav .lbl,html.sb-c .sf .lbl,html.sb-c .chev{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+html.sb-c nav button{justify-content:center;padding:11px 0;position:relative}
+html.sb-c .ng{margin:10px 10px;height:1px;background:rgba(255,255,255,.16)}
+html.sb-c .sf{flex-direction:column;gap:6px;align-items:center;text-align:center}
+html.sb-c .sf-clk{text-align:center!important}html.sb-c #clk{font-size:13px!important}html.sb-c #cd{display:none}
+html.sb-c .fly{left:86px!important}
+/* tooltips when collapsed */
+html.sb-c nav button[data-tip]:hover::after,html.sb-c nav button[data-tip]:focus-visible::after,html.sb-c .sb-tg:hover::after,html.sb-c .sb-tg:focus-visible::after{
+  content:attr(data-tip);position:absolute;left:calc(100% + 14px);top:50%;transform:translateY(-50%);white-space:pre;z-index:50;
+  padding:6px 10px;border-radius:8px;background:#0E1630;color:#fff;font-size:13px;font-weight:500;box-shadow:0 6px 18px rgba(0,0,0,.25);pointer-events:none}
+html.sb-c .sb-tg{position:relative;margin-left:0}
+html.sb-c .sb-tg:hover::after,html.sb-c .sb-tg:focus-visible::after{content:"Expand sidebar  ["}
+@media (max-width:800px){
+  aside{align-self:stretch}
+  html.sb-c aside{width:auto;padding:14px}
+  html.sb-c .brand{flex-direction:row}
+  html.sb-c .sb-txt{position:static;width:auto;height:auto;clip:auto;overflow:visible}
+  html.sb-c #nav,html.sb-c .sf{display:none}
+  html.sb-c nav button[data-tip]::after,html.sb-c .sb-tg::after{display:none}
+  .sb-tg svg{transform:rotate(90deg)}html.sb-c .sb-tg svg{transform:rotate(-90deg)}
+}
+@media (prefers-reduced-motion:reduce){aside,.sb-tg svg{transition:none}}

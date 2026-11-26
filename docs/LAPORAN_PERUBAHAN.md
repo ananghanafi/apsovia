@@ -207,6 +207,22 @@ Penghitung gagal login dan gagal kode MFA sekarang disimpan di tabel cache Postg
 
 ---
 
+## 13. Sidebar bisa diciutkan (collapsible)
+
+- **Tombol « / »** di samping logo menciutkan sidebar menjadi **76px**, hanya berisi ikon, sehingga area konten lebih lebar. Pintasan keyboard: **`[`**.
+- **Saat diciutkan:**
+  - Nama menu muncul sebagai **tooltip** saat ikon disorot atau dipilih dengan Tab.
+  - Nama menu tetap terbaca oleh **screen reader**, karena teksnya hanya disembunyikan secara visual.
+  - Judul grup menu berubah menjadi garis pemisah, dan menu aktif tetap ditandai.
+  - Flyout Standards tetap muncul di samping sidebar.
+- **Pilihan diingat** oleh browser (`localStorage`), dan diterapkan sebelum halaman tampil sehingga tidak ada kedipan.
+- **Di layar kecil (≤800px):** tombol yang sama menyembunyikan atau menampilkan seluruh menu, sementara logo tetap terlihat.
+- **Aksesibilitas:** tombol punya `aria-expanded` dan `aria-controls`, menu aktif ditandai `aria-current="page"`, ada outline fokus oranye, dan animasi dimatikan kalau pengguna memilih *reduce motion*.
+
+Dicek dengan screenshot dalam tiga keadaan: desktop lebar, desktop ciut, dan mobile ciut.
+
+---
+
 ## 9. Yang belum dikerjakan (urut prioritas)
 
 **Sebaiknya segera:**
