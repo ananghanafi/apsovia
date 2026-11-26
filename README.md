@@ -121,3 +121,10 @@ The header shows **Engine running** or **Engine offline**. Browsers only poll `/
 - **Audit Log page** (`/audit/`) for the roles with Audit access (Admin, Analyst). It filters by actor, IP, target, text and date, and exports CSV. Cells are guarded against spreadsheet formula injection, and every export is itself audited.
 - **Browser security headers.** Content-Security-Policy with a per-request script nonce (`soc/security.py`), Permissions-Policy, and an HttpOnly CSRF cookie.
 - **Encrypted backups.** When `BACKUP_ENCRYPTION_KEY` is set, `scripts/backup_db.sh` encrypts each dump with AES-256-GCM (`scripts/backup_crypt.py`) and keeps only the `.dump.enc` file. `scripts/restore_db.sh` decrypts it to a temporary file. Store the key in a password manager, separate from the backups.
+
+## Security additions (round 4)
+
+- **Engine lock.** The engine checks every step that it still holds its PostgreSQL advisory lock. If the database connection drops, it logs the loss, takes the lock back or waits for another engine, and never keeps working without the lock.
+- **No simulated data outside demo mode.** With `DEMO_MODE=0`, DDoS mitigation and vulnerability scans are refused, and a scan left running from demo mode stops without inventing findings.
+- **Failed sign-ins in the audit log.** Wrong passwords, wrong MFA or backup codes, invalid reset codes, account lockouts and IP blocks are all recorded, with the IP. Passwords are never logged.
+- **Per-IP limit.** At most `LOGIN_IP_MAX_ATTEMPTS` (default 20) failed attempts are allowed per IP within `LOGIN_IP_WINDOW_MINUTES` (default 15), across all usernames. The limit covers sign-in, MFA and password reset, and blocks password spraying. Behind a reverse proxy, client IPs must come from the proxy (see "Before connecting real log sources").

@@ -7,6 +7,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PORT="${1:-8080}"
 PY="$ROOT/.venv/bin/python"
+export PYTHONUNBUFFERED=1
 cd "$ROOT"
 
 "$PY" manage.py migrate --noinput -v0

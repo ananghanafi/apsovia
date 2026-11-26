@@ -15,7 +15,7 @@ import traceback
 
 from django.conf import settings
 from django.core.management.base import BaseCommand
-from django.db import close_old_connections, connection
+from django.db import connection
 from django.utils import timezone
 
 from soc.audit import acting
@@ -48,12 +48,47 @@ def step():
     return flashes
 
 
+def take_lock():
+    try:
+        with connection.cursor() as c:
+            c.execute("SELECT pg_try_advisory_lock(%s)", [LOCK_ID])
+            return bool(c.fetchone()[0])
+    except Exception:
+        drop_broken_connection()
+        return False
+
+
+def holds_lock():
+    """True if this database session still holds the engine lock."""
+    try:
+        with connection.cursor() as c:
+            c.execute("SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted AND pid = pg_backend_pid() "
+                      "AND classid = 0 AND objid = %s AND objsubid = 1", [LOCK_ID])
+            return c.fetchone() is not None
+    except Exception:
+        drop_broken_connection()
+        return False
+
+
+def drop_broken_connection():
+    """Close the connection only if it is actually broken (closing it also releases the lock)."""
+    try:
+        if connection.connection is not None and not connection.is_usable():
+            connection.close()
+    except Exception:
+        connection.close()
+
+
 class Command(BaseCommand):
     help = "Run the SOC engine in the background (detection, SLA, response, verification, scans)."
 
     def add_arguments(self, p):
         p.add_argument("--once", action="store_true", help="Run a single step and exit")
         p.add_argument("--interval", type=float, default=1.0, help="Seconds between steps (default 1)")
+
+    def log(self, msg):
+        self.stdout.write(f"{timezone.localtime():%Y-%m-%d %H:%M:%S} {msg}")
+        self.stdout.flush()
 
     def handle(self, once=False, interval=1.0, **o):
         if once:
@@ -67,24 +102,25 @@ class Command(BaseCommand):
         signal.signal(signal.SIGTERM, _stop)
         signal.signal(signal.SIGINT, _stop)
 
-        self.stdout.write(f"APSOVIA engine starting (demo mode: {'on' if settings.DEMO_MODE else 'off'})")
-        waited = False
-        while not stop["now"]:
-            with connection.cursor() as c:
-                c.execute("SELECT pg_try_advisory_lock(%s)", [LOCK_ID])
-                got = c.fetchone()[0]
-            if got:
-                break
-            if not waited:
-                self.stdout.write("Another engine is already running; waiting to take over…")
-                waited = True
-            time.sleep(5)
-        if stop["now"]:
-            return
-        self.stdout.write(self.style.SUCCESS("Engine running. Press Ctrl+C to stop."))
-        errors = 0
+        self.log(f"APSOVIA engine starting (demo mode: {'on' if settings.DEMO_MODE else 'off'}). Ctrl+C stops it.")
+        errors, waiting, had_lock = 0, False, False
         try:
             while not stop["now"]:
+                # Work only while holding the lock. It is checked every step, because it is
+                # tied to the database connection and disappears if that connection drops.
+                if not holds_lock():
+                    if had_lock:
+                        self.log("Engine lock lost (database connection dropped); trying to get it back")
+                        had_lock = False
+                    if not take_lock():
+                        if not waiting:
+                            self.log("Another engine holds the lock; waiting to take over")
+                            waiting = True
+                        time.sleep(5)
+                        continue
+                    self.log("Engine lock acquired: this engine is now the active one")
+                    waiting, had_lock = False, True
+                had_lock = True
                 t0 = time.monotonic()
                 try:
                     step()
@@ -92,19 +128,21 @@ class Command(BaseCommand):
                     errors = 0
                 except Exception:  # keep the engine alive; report and back off
                     errors += 1
-                    self.stderr.write(f"{timezone.now():%H:%M:%S} engine step failed:\n{traceback.format_exc()}")
-                    close_old_connections()
+                    self.stderr.write(f"{timezone.localtime():%Y-%m-%d %H:%M:%S} engine step failed:\n{traceback.format_exc()}")
+                    self.stderr.flush()
+                    drop_broken_connection()
                     try:
                         heartbeat("error", error=traceback.format_exc(limit=1)[-300:])
                     except Exception:
-                        pass
+                        drop_broken_connection()
                     time.sleep(min(30, 2 ** errors))
                 time.sleep(max(0.0, interval - (time.monotonic() - t0)))
         finally:
             try:
-                heartbeat("stopped")
-                with connection.cursor() as c:
-                    c.execute("SELECT pg_advisory_unlock(%s)", [LOCK_ID])
+                if holds_lock():
+                    heartbeat("stopped")
+                    with connection.cursor() as c:
+                        c.execute("SELECT pg_advisory_unlock(%s)", [LOCK_ID])
             except Exception:
                 pass
-            self.stdout.write("Engine stopped.")
+            self.log("Engine stopped.")

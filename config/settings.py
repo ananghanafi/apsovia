@@ -167,3 +167,7 @@ CACHES = {
 # Self-service password reset (authenticator/backup code) takes effect after this delay.
 # Signing in with the current password during the delay cancels it.
 RESET_DELAY_MINUTES = int(os.getenv('RESET_DELAY_MINUTES', '60'))
+
+# Per-IP limit on failed sign-in / MFA / reset attempts, across all usernames.
+LOGIN_IP_MAX_ATTEMPTS = int(os.getenv('LOGIN_IP_MAX_ATTEMPTS', '20'))
+LOGIN_IP_WINDOW_MINUTES = int(os.getenv('LOGIN_IP_WINDOW_MINUTES', '15'))

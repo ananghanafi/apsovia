@@ -29,10 +29,47 @@ def _key(u):
     return "login-fail:" + u.strip().lower()
 
 
-def _fail(username):
+def _fail(username, request, reason):
+    """Count a failed attempt for the account and the client IP, and record it in the audit log."""
+    from soc.services.engine import aud
+    name = (username or "").strip()[:150]
     fails = cache.get(_key(username), 0) + 1
     cache.set(_key(username), fails, LOCK_MINUTES * 60)
+    aud(f"Failed sign-in for '{name[:60]}': {reason} (from {client_ip(request)})", target=name)
+    if fails == MAX_ATTEMPTS:
+        aud(f"Account '{name[:60]}' locked for {LOCK_MINUTES} min after {MAX_ATTEMPTS} failed attempts "
+            f"(last from {client_ip(request)})", target=name)
+    _ip_hit(request)
     return MAX_ATTEMPTS - fails
+
+
+# Per-IP limit across all usernames (stops password spraying: a few guesses against many accounts).
+def _ip_key(request):
+    return "ip-fail:" + (client_ip(request) or "unknown")
+
+
+def _ip_hit(request):
+    from soc.services.engine import aud
+    now, win = time.time(), settings.LOGIN_IP_WINDOW_MINUTES * 60
+    v = cache.get(_ip_key(request))
+    if not v or now - v["t"] > win:
+        v = {"n": 0, "t": now}
+    v["n"] += 1
+    cache.set(_ip_key(request), v, win)
+    if v["n"] == settings.LOGIN_IP_MAX_ATTEMPTS:
+        ip = client_ip(request)
+        aud(f"IP {ip} blocked from signing in for up to {settings.LOGIN_IP_WINDOW_MINUTES} min after "
+            f"{settings.LOGIN_IP_MAX_ATTEMPTS} failed attempts", target=ip or "")
+
+
+def _ip_blocked(request):
+    v = cache.get(_ip_key(request))
+    return bool(v) and v["n"] >= settings.LOGIN_IP_MAX_ATTEMPTS and time.time() - v["t"] <= settings.LOGIN_IP_WINDOW_MINUTES * 60
+
+
+def _ip_msg():
+    return (f"Too many failed attempts from your network. Try again in up to "
+            f"{settings.LOGIN_IP_WINDOW_MINUTES} minutes.")
 
 
 def _locked(username):
@@ -145,8 +182,11 @@ def login_view(request):
     if request.method == "POST":
         u = request.POST.get("username", "")
         ctx["username"] = u
-        if _locked(u):
+        if _ip_blocked(request):
+            ctx["error"] = _ip_msg()
+        elif _locked(u):
             ctx["locked"] = True
+            _ip_hit(request)
         else:
             pw = request.POST.get("password", "")
             apply_pending_reset(u)
@@ -163,7 +203,7 @@ def login_view(request):
             if inactive and inactive.check_password(pw):
                 ctx["error"] = "This account is suspended. Contact your SOC administrator."
             else:
-                left = _fail(u)
+                left = _fail(u, request, "wrong username or password")
                 if left <= 0:
                     ctx["locked"] = True
                 else:
@@ -187,6 +227,8 @@ def login_verify(request):
            "error": None, "locked": False, "lock_minutes": LOCK_MINUTES, "left_codes": len(p.backup_codes)}
     if _locked(user.username):
         ctx["locked"] = True
+    elif request.method == "POST" and _ip_blocked(request):
+        ctx["error"] = _ip_msg()
     elif request.method == "POST":
         ok = False
         if request.POST.get("mode") == "backup":
@@ -206,7 +248,7 @@ def login_verify(request):
             cache.delete(_key(user.username))
             del request.session["pre_mfa"]
             return _finish(request, user, pend["remember"], pend["next"], True)
-        left = _fail(user.username)
+        left = _fail(user.username, request, "wrong backup code" if ctx["backup"] else "wrong MFA code")
         if left <= 0:
             ctx["locked"] = True
         else:
@@ -231,8 +273,11 @@ def forgot_view(request):
         p1, p2 = request.POST.get("new_password1", ""), request.POST.get("new_password2", "")
         ctx["username"] = un
         user = get_user_model().objects.filter(username=un, is_active=True).first()
-        if _locked(un):
+        if _ip_blocked(request):
+            ctx["error"] = _ip_msg()
+        elif _locked(un):
             ctx["locked"] = True
+            _ip_hit(request)
         elif code:
             p = profile(user) if user else None
             st = rest = None
@@ -270,10 +315,11 @@ def forgot_view(request):
                     ctx["delay"] = settings.RESET_DELAY_MINUTES
                     return render(request, "soc/auth/forgot.html", ctx)
             else:
-                left = _fail(un)
+                left = _fail(un, request, "password reset with an invalid code")
                 ctx["locked"] = left <= 0
                 ctx["error"] = None if ctx["locked"] else f"Username or code is not valid. {left} attempt{'s' if left != 1 else ''} left."
         else:
+            _ip_hit(request)  # reset requests count too, so the form cannot be used to flood Admins
             if user and not PasswordResetRequest.objects.filter(user=user).exists():
                 PasswordResetRequest.objects.create(user=user, ip=client_ip(request))
                 aud(f"Password reset requested: {un} from {client_ip(request)}", target=un)

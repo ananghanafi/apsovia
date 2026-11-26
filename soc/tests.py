@@ -782,3 +782,83 @@ class AuditPageAndHeadersTests(TestCase):
     def test_csrf_cookie_http_only(self):
         from django.conf import settings
         self.assertTrue(settings.CSRF_COOKIE_HTTPONLY)
+
+
+class Round4Tests(TestCase):
+    """Engine lock robustness, no fake data outside demo, failed-login audit, per-IP limit."""
+
+    @classmethod
+    def setUpTestData(cls):
+        call_command("seed_demo", verbosity=0)
+        _no_mfa_policy()
+        from django.contrib.auth.models import User
+        cls.adm = User.objects.create_superuser("adm", password="Adm1n-pass!")
+        for i in range(25):
+            User.objects.create_user(f"user{i}", password="Some-pass-123!")
+
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+
+    def act(self, **d):
+        return self.client.post("/api/act/", json.dumps(d), content_type="application/json")
+
+    def test_engine_lock_detects_loss_and_competitor(self):
+        from django.db import connection, connections
+        from soc.management.commands.run_engine import LOCK_ID, holds_lock, take_lock
+        other = connections.create_connection("default")
+        try:
+            self.assertTrue(take_lock())
+            self.assertTrue(holds_lock())
+            with connection.cursor() as c:  # simulate losing the lock (as if the connection had dropped)
+                c.execute("SELECT pg_advisory_unlock(%s)", [LOCK_ID])
+            self.assertFalse(holds_lock())
+            with other.cursor() as c:  # another engine grabs it meanwhile
+                c.execute("SELECT pg_try_advisory_lock(%s)", [LOCK_ID])
+                self.assertTrue(c.fetchone()[0])
+            self.assertFalse(take_lock())  # so this engine must wait, not keep working
+            with other.cursor() as c:
+                c.execute("SELECT pg_advisory_unlock(%s)", [LOCK_ID])
+            self.assertTrue(take_lock())
+        finally:
+            with connection.cursor() as c:
+                c.execute("SELECT pg_advisory_unlock_all()")
+            other.close()
+
+    def test_no_simulated_ddos_or_scan_outside_demo(self):
+        from django.test import override_settings
+        from soc.models import ScanRun, Setting, Vulnerability
+        self.client.force_login(self.adm)
+        n_ev, n_v = SecurityEvent.objects.count(), Vulnerability.objects.count()
+        with override_settings(DEMO_MODE=False):
+            self.assertIn("No DDoS mitigation", self.act(k="ddon").json()["flash"])
+            self.assertIn("No vulnerability scanner", self.act(k="scan").json()["flash"])
+            Setting.put("scan", {"run": True, "t0": (E.now() - E.timedelta(minutes=1)).isoformat(), "dur": 1})
+            runs = ScanRun.objects.count()
+            call_command("run_engine", once=True)
+        self.assertEqual(SecurityEvent.objects.count(), n_ev)
+        self.assertEqual(Vulnerability.objects.count(), n_v)
+        self.assertEqual(ScanRun.objects.count(), runs)
+        self.assertFalse(Setting.get("scan")["run"])
+
+    def test_failed_sign_ins_and_lockout_are_audited(self):
+        from soc.models import AuditLog
+        for _ in range(5):
+            self.client.post("/login/", {"username": "user1", "password": "nope"}, REMOTE_ADDR="198.51.100.7")
+        fails = AuditLog.objects.filter(action__startswith="Failed sign-in for 'user1'")
+        self.assertEqual(fails.count(), 5)
+        self.assertEqual((fails[0].actor, fails[0].ip, fails[0].target), ("anonymous", "198.51.100.7", "user1"))
+        self.assertTrue(AuditLog.objects.filter(action__startswith="Account 'user1' locked").exists())
+        self.assertNotIn("nope", " ".join(AuditLog.objects.values_list("action", flat=True)))  # never log passwords
+
+    def test_per_ip_limit_stops_password_spraying(self):
+        from django.conf import settings
+        from soc.models import AuditLog
+        spray = "203.0.113.50"
+        for i in range(settings.LOGIN_IP_MAX_ATTEMPTS):  # one guess per account: no account ever locks
+            self.client.post("/login/", {"username": f"user{i}", "password": "Winter2026!"}, REMOTE_ADDR=spray)
+        r = self.client.post("/login/", {"username": "user24", "password": "Some-pass-123!"}, REMOTE_ADDR=spray)
+        self.assertContains(r, "Too many failed attempts from your network")  # even a correct password is refused
+        self.assertTrue(AuditLog.objects.filter(action__startswith=f"IP {spray} blocked").exists())
+        r = self.client.post("/login/", {"username": "user24", "password": "Some-pass-123!"}, REMOTE_ADDR="192.0.2.10")
+        self.assertEqual(r.status_code, 302)  # other networks are unaffected

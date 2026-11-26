@@ -1067,6 +1067,8 @@ def a_patch(r, d):
 
 
 def a_scan(r, d):
+    if not settings.DEMO_MODE:
+        raise Msg("No vulnerability scanner is connected yet. Scans only run in demo mode.")
     sc = Setting.get("scan", {})
     if sc.get("run"):
         return
@@ -1144,6 +1146,8 @@ def a_ips(r, d):
 
 
 def a_ddon(r, d):
+    if not settings.DEMO_MODE:
+        raise Msg("No DDoS mitigation service (CDN or scrubbing) is connected yet. This button only works in demo mode.")
     dd = Setting.get("ddos", {})
     if dd.get("on"):
         return
@@ -1156,6 +1160,8 @@ def a_ddon(r, d):
 
 
 def a_ddoff(r, d):
+    if not settings.DEMO_MODE:
+        raise Msg("No DDoS mitigation service (CDN or scrubbing) is connected yet. This button only works in demo mode.")
     Setting.put("ddos", {"on": False, "t": None})
     E.aud("DDoS simulation ended")
     return "Traffic back to normal"

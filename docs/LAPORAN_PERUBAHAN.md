@@ -2,9 +2,9 @@
 
 **Tanggal:** 26 November 2026
 **Cakupan:** semua perubahan setelah konsol SOC selesai dibangun ulang dengan Django + PostgreSQL.
-**Status uji:** 59 tes otomatis lulus (`python manage.py test soc`).
+**Status uji:** 63 tes otomatis lulus (`python manage.py test soc`).
 
-**Pembaruan terbaru:** bagian 10, yaitu perbaikan celah keamanan nomor 7–11 dari screening ketiga.
+**Pembaruan terbaru:** bagian 11, yaitu perbaikan nomor 1–4 dari screening ketiga dan penghapusan backup lama yang tidak terenkripsi.
 
 ---
 
@@ -181,13 +181,20 @@ Penghitung gagal login dan gagal kode MFA sekarang disimpan di tabel cache Postg
 - Simpan `BACKUP_ENCRYPTION_KEY` (dan `MFA_ENCRYPTION_KEY`) di password manager.
 - Putuskan nasib dua backup lama yang belum terenkripsi, yang dibuat sebelum enkripsi MFA, yaitu `apsovia-20261126-111103.dump` dan `apsovia-20261126-114354.dump`.
 
-**Belum dikerjakan dari screening ketiga:**
-- **Nomor 1:** kunci mesin bisa terlepas saat terjadi error.
-- **Nomor 2:** DDoS mitigation dan Run scan masih membuat data palsu di luar mode demo.
-- **Nomor 3:** login gagal belum tercatat di audit log.
-- **Nomor 4:** belum ada batas percobaan per IP.
+---
 
-Nomor 5 (izin `.env`) sudah ikut selesai.
+## 11. Perbaikan nomor 1–4 dari screening ketiga (commit keempat)
+
+| No | Celah | Perbaikan | Bukti |
+|---|---|---|---|
+| 1 | Kunci tunggal mesin bisa terlepas diam-diam saat terjadi error, sehingga dua mesin bisa berjalan bersamaan. | Mesin memeriksa kuncinya **setiap langkah**. Kalau kunci hilang (koneksi database terputus), mesin mencatatnya di log, lalu mengambil kunci kembali, atau menunggu kalau kunci sudah dipegang mesin lain. Koneksi hanya ditutup kalau benar-benar rusak. | Uji langsung di database asli: koneksi mesin diputus paksa (`pg_terminate_backend`) sementara mesin kedua menunggu. Pemegang kunci selalu tepat satu. Log: "Engine lock lost … / Engine lock acquired". |
+| 2 | Tombol DDoS mitigation dan Run scan membuat data palsu walaupun mode demo mati. | Dengan `DEMO_MODE=0`, keduanya **ditolak** dengan pesan bahwa layanan anti-DDoS atau scanner belum tersambung. Scan yang tertinggal dari mode demo dihentikan tanpa membuat temuan. | Tes otomatis: jumlah event, kerentanan, dan riwayat scan tidak berubah. |
+| 3 | Login gagal tidak tercatat di audit log. | Tercatat: password salah, kode MFA atau kode cadangan salah, kode reset tidak valid, **akun terkunci**, dan **IP diblokir**, lengkap dengan IP dan target. Password yang dicoba **tidak pernah** dicatat. | Tes otomatis. Entri bisa dilihat di halaman Audit Log (filter pelaku `anonymous`). |
+| 4 | Tidak ada batas percobaan per IP, sehingga password spraying masih mungkin. | Maksimal **20 percobaan gagal per IP dalam 15 menit**, dihitung dari semua username sekaligus. Berlaku untuk login, kode MFA, dan Forgot password (termasuk permintaan reset, supaya Admin tidak dibanjiri). Selama diblokir, password yang benar pun ditolak. Bisa diatur lewat `LOGIN_IP_MAX_ATTEMPTS` dan `LOGIN_IP_WINDOW_MINUTES`. | Tes otomatis: satu tebakan ke masing-masing 20 akun membuat IP itu diblokir, sementara IP lain tidak terpengaruh. |
+
+**Backup lama dihapus:** `apsovia-20261126-111103.dump` dan `apsovia-20261126-114354.dump`, yang belum terenkripsi dan berisi rahasia MFA dalam teks biasa, dihapus atas persetujuan pemilik sistem. Sebelum dihapus, backup terenkripsi penggantinya sudah dipastikan bisa didekripsi dan dibaca.
+
+**Catatan:** kalau nanti APSOVIA dipasang di belakang nginx atau proxy, IP klien harus diambil dari header proxy. Kalau tidak, semua pengguna akan tercatat dengan satu IP, dan batas per IP bisa memblokir semua orang sekaligus.
 
 ---
 

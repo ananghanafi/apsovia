@@ -714,7 +714,7 @@ def tick(live=True, demo=True):
     inc_sla(n, ctx["flashes"])
     if demo:
         inc_sim()
-    scan_tick(n, ctx["flashes"])
+    scan_tick(n, ctx["flashes"], demo)
     # retention: keep the last 8 days
     if random.random() < .01:
         SecurityEvent.objects.filter(t__lt=n - timedelta(days=8)).delete()
@@ -722,10 +722,16 @@ def tick(live=True, demo=True):
 
 
 # ------------------------------------------------------------------ vulnerability scan
-def scan_tick(n, flashes):
+def scan_tick(n, flashes, demo=True):
+    """Finish a running scan. Findings are simulated, so this only happens in demo mode."""
     from soc.models import ScanRun, Vulnerability
     sc = Setting.get("scan", {})
     if not sc.get("run"):
+        return
+    if not demo:  # a scan left running from demo mode: stop it without inventing findings
+        sc.update(run=False)
+        Setting.put("scan", sc)
+        aud("Simulated scan stopped: demo mode is off and no scanner is connected")
         return
     from datetime import datetime
     t0 = datetime.fromisoformat(sc["t0"])
