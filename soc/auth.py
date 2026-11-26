@@ -1,10 +1,12 @@
 """Sign-in (password + TOTP MFA), sign-out, session tracking and the access middleware."""
 import time
+from contextlib import contextmanager
 
 from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model, login, logout
 from django.contrib.sessions.models import Session
 from django.core.cache import cache
+from django.db import connection, transaction
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -25,6 +27,19 @@ MFA_SETUP_OK = ("/account/", "/logout/", "/static/", "/api/tick/")
 
 
 # ------------------------------------------------------------------ helpers
+@contextmanager
+def _exclusive(key):
+    """Serialise read-modify-write of one cache counter across all processes.
+
+    cache.get() followed by cache.set() is not atomic: parallel wrong guesses would all read the same
+    count and the lockout would trigger late. A PostgreSQL advisory lock held until the end of the
+    transaction makes concurrent attempts on the same key queue up."""
+    with transaction.atomic():
+        with connection.cursor() as c:
+            c.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [key])
+        yield
+
+
 def _key(u):
     return "login-fail:" + u.strip().lower()
 
@@ -33,8 +48,9 @@ def _fail(username, request, reason):
     """Count a failed attempt for the account and the client IP, and record it in the audit log."""
     from soc.services.engine import aud
     name = (username or "").strip()[:150]
-    fails = cache.get(_key(username), 0) + 1
-    cache.set(_key(username), fails, LOCK_MINUTES * 60)
+    with _exclusive(_key(username)):
+        fails = cache.get(_key(username), 0) + 1
+        cache.set(_key(username), fails, LOCK_MINUTES * 60)
     aud(f"Failed sign-in for '{name[:60]}': {reason} (from {client_ip(request)})", target=name)
     if fails == MAX_ATTEMPTS:
         aud(f"Account '{name[:60]}' locked for {LOCK_MINUTES} min after {MAX_ATTEMPTS} failed attempts "
@@ -51,11 +67,12 @@ def _ip_key(request):
 def _ip_hit(request):
     from soc.services.engine import aud
     now, win = time.time(), settings.LOGIN_IP_WINDOW_MINUTES * 60
-    v = cache.get(_ip_key(request))
-    if not v or now - v["t"] > win:
-        v = {"n": 0, "t": now}
-    v["n"] += 1
-    cache.set(_ip_key(request), v, win)
+    with _exclusive(_ip_key(request)):
+        v = cache.get(_ip_key(request))
+        if not v or now - v["t"] > win:
+            v = {"n": 0, "t": now}
+        v["n"] += 1
+        cache.set(_ip_key(request), v, win)
     if v["n"] == settings.LOGIN_IP_MAX_ATTEMPTS:
         ip = client_ip(request)
         aud(f"IP {ip} blocked from signing in for up to {settings.LOGIN_IP_WINDOW_MINUTES} min after "

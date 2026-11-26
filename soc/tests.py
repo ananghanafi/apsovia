@@ -381,6 +381,19 @@ class MfaIamTests(TestCase):
             r = self.client.post("/login/verify/", {"mode": "backup", "backup_code": plain[0]})
             self.assertEqual(r.status_code == 302, expect_ok)
 
+    def test_backup_codes_have_enough_entropy_and_legacy_codes_still_work(self):
+        from soc import mfa
+        plain, hashed = mfa.new_backup_codes()
+        self.assertTrue(all(len(c.replace("-", "")) >= 16 for c in plain))  # >= 64 bits
+        self.assertEqual(len(set(plain)), len(plain))
+        self.assertEqual(mfa.use_backup_code(hashed, plain[0]), hashed[1:])
+        legacy = [mfa._h("ab12-cd34")]  # codes issued before the length change
+        self.assertEqual(mfa.use_backup_code(legacy, "AB12-CD34"), [])
+
+    def test_lockout_cache_is_not_culled_after_a_few_hundred_entries(self):
+        from django.conf import settings
+        self.assertGreaterEqual(settings.CACHES["default"]["OPTIONS"]["MAX_ENTRIES"], 100000)
+
     def test_policy_forces_enrolment(self):
         from soc.models import Setting
         Setting.put("zt", {"mfaAll": True})

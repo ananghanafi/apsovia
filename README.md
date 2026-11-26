@@ -71,7 +71,7 @@ Do the same for the `seed_demo` data.
 
 ## MFA and account administration (IAM & MFA)
 
-- **Sign-in MFA.** TOTP (RFC 6238) works with any authenticator app and is implemented with the standard library (`soc/mfa.py`). It has replay protection, plus 8 one-time backup codes stored as SHA-256 hashes. After a correct password, users with MFA enter the 6-digit code at `/login/verify/`. Failed codes count toward the same lockout as failed passwords.
+- **Sign-in MFA.** TOTP (RFC 6238) works with any authenticator app and is implemented with the standard library (`soc/mfa.py`). It has replay protection, plus 8 one-time backup codes (64 bits each) stored as SHA-256 hashes. After a correct password, users with MFA enter the 6-digit code at `/login/verify/`. Failed codes count toward the same lockout as failed passwords.
 - **Enforcement.** The Zero Trust policies "MFA required for all users" and "MFA required for Admin" on the IAM page are enforced. An account that needs MFA but has none can only open **My Account** (`/account/`) until it is set up.
 - **My Account.** Users set up or turn off MFA, create new backup codes, change their password (this signs out their other sessions), and see or end their own sessions.
 - **IAM page (Admin).** Admins create accounts (a temporary password is shown once), change role and SOC Lead, suspend or activate accounts, reset passwords and MFA, and see or end any signed-in session. Suspending an account or resetting its password signs it out immediately. Guards stop you from removing your own Admin role and from removing the last active Admin.
