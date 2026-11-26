@@ -38,6 +38,12 @@ class SocTests(TestCase):
         for p in PAGES:
             self.assertEqual(self.client.get(p).status_code, 200, p)
 
+    def test_alert_status_and_scan_schedule_reject_unknown_values(self):
+        code = Alert.objects.first().code
+        self.assertEqual(self.act(k="ast", a=code, v="Bogus").get("flash"), "Unknown status")
+        self.assertEqual(self.act(k="scs", v="whenever").get("flash"), "Unknown schedule")
+        self.assertTrue(self.act(k="ast", a=code, v="Resolved")["ok"])
+
     def test_seed_creates_engine_alerts(self):
         self.assertTrue(Alert.objects.filter(rule__startswith="R-10").exists())
         self.assertEqual(Incident.objects.count(), 5)
@@ -429,6 +435,31 @@ class MfaIamTests(TestCase):
         self.act(k="acct_mfareset", a=self.an.pk)
         self.an.soc.refresh_from_db()
         self.assertFalse(self.an.soc.mfa_enabled)
+
+    def test_temporary_password_must_be_changed_before_anything_else(self):
+        from django.test import Client
+        self.client.force_login(self.adm)
+        self.assertTrue(self.act(k="acct_new", nu="temp1", nr="Engineer").json()["ok"])
+        pw = self.client.session["new_acct"]["pw"]
+        from django.contrib.auth.models import User
+        self.assertTrue(User.objects.get(username="temp1").soc.must_change_password)
+        c = Client()
+        r = c.post("/login/", {"username": "temp1", "password": pw})
+        self.assertRedirects(r, "/account/?change=1", fetch_redirect_response=False)
+        self.assertRedirects(c.get("/alerts/"), "/account/?change=1", fetch_redirect_response=False)
+        self.assertEqual(c.post("/api/act/", json.dumps({"k": "nread"}), content_type="application/json").status_code, 403)
+        self.assertContains(c.get("/account/?change=1"), "Choose a new password")
+        c.post("/account/", {"a": "password", "old_password": pw, "new_password1": "Fresh-pass-987!", "new_password2": "Fresh-pass-987!"})
+        self.assertFalse(User.objects.get(username="temp1").soc.must_change_password)
+        self.assertNotEqual(c.get("/account/").status_code, 302)
+        r = c.get("/alerts/")
+        self.assertFalse(r.status_code == 302 and "change=1" in r["Location"])
+
+    def test_admin_password_reset_also_forces_a_change(self):
+        self.client.force_login(self.adm)
+        self.act(k="acct_pwreset", a=self.an.pk)
+        self.an.soc.refresh_from_db()
+        self.assertTrue(self.an.soc.must_change_password)
 
     def test_create_account_and_guards(self):
         self.client.force_login(self.adm)

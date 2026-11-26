@@ -174,6 +174,8 @@ def _finish(request, user, remember, nxt, via_mfa):
     track_session(request, user, via_mfa)
     with acting(user.username, client_ip(request)):
         aud(f"Sign-in: {user.username} from {client_ip(request)}" + (" (MFA)" if via_mfa else ""), target=user.username)
+    if profile(user).must_change_password:
+        return redirect(reverse("account") + "?change=1")
     if mfa_required(user) and not profile(user).mfa_enabled:
         return redirect(reverse("account") + "?setup=1")
     return redirect(_safe_next(request, nxt) or home_url(user))
@@ -190,6 +192,7 @@ def apply_pending_reset(username):
     u = x.user
     u.password = x.password
     u.save(update_fields=["password"])
+    Profile.objects.filter(user=u).update(must_change_password=False)  # they chose this password themselves
     x.delete()
     end_sessions(user=u)
     with acting("system", None):
@@ -420,6 +423,10 @@ class LoginRequiredMiddleware:
                 return redirect(f"{reverse('login')}?next={p}")
             return self.get_response(request)
         self._touch(request)
+        if not p.startswith(MFA_SETUP_OK) and profile(request.user).must_change_password:
+            if p.startswith(("/api/", "/partials/")):
+                return JsonResponse({"ok": False, "flash": "Change your temporary password first"}, status=403)
+            return redirect(reverse("account") + "?change=1")
         if not p.startswith(MFA_SETUP_OK) and mfa_required(request.user) and not profile(request.user).mfa_enabled:
             if p.startswith(("/api/", "/partials/")):
                 return JsonResponse({"ok": False, "flash": "Set up MFA first"}, status=403)

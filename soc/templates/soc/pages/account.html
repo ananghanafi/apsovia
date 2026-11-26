@@ -1,5 +1,6 @@
 {% extends "soc/base.html" %}{% load soc %}{% block content %}
 {% if force %}<div class="acc-banner" role="alert"><b>Set up MFA to continue.</b> Your organisation's policy requires two-step verification for this account. The rest of the console unlocks once it is on.</div>{% endif %}
+{% if must_change %}<div class="acc-banner" role="alert"><b>Choose a new password to continue.</b> You signed in with a temporary password that an administrator knows. The rest of the console unlocks once you change it below.</div>{% endif %}
 {% if msg %}<div class="acc-ok" role="status">{{ msg }}</div>{% endif %}
 {% if err %}<div class="acc-err" role="alert">{{ err }}</div>{% endif %}
 

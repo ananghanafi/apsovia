@@ -745,7 +745,7 @@ def vuln(request):
     hist = ScanRun.objects.all()[:4]
     return page(request, "vuln", op=len(op), cr=sum(1 for c in op if c.cvss >= 9), kv=sum(1 for c in op if c.kev),
                 pc=round(sum(1 for c in allv if c.status == 2) / len(allv) * 100) if allv else 0, page_obj=pg, sc=sc, prog=prog,
-                hist=hist, last=hist[0].t if hist else None, scheds=["Daily 02:00", "Weekly (Sunday 01:00)", "Monthly"],
+                hist=hist, last=hist[0].t if hist else None, scheds=SCAN_SCHEDULES,
                 refresh=1 if sc.get("run") else 0)
 
 
@@ -954,7 +954,10 @@ def engine_status():
 @require_POST
 def tick(request):
     """Read-only status poll from open consoles. The engine itself runs in run_engine."""
-    since = int(request.POST.get("since") or 0)
+    try:
+        since = int(request.POST.get("since") or 0)
+    except ValueError:
+        since = 0
     flashes = [f for t, f in (Setting.get("flashlog") or []) if since and t > since]
     toasts = []
     for a in Alert.objects.filter(t__gte=timezone.now() - timedelta(minutes=10), severity__in=["High", "Critical"])[:20]:
@@ -970,6 +973,9 @@ def tick(request):
 # ====================================================================== actions
 class Msg(Exception):
     pass
+
+
+SCAN_SCHEDULES = ["Daily 02:00", "Weekly (Sunday 01:00)", "Monthly"]
 
 
 @require_POST
@@ -1009,6 +1015,8 @@ def _inc(d):
 
 def a_ast(r, d):
     a = _alert(d)
+    if d.get("v") not in Alert.STATUSES:
+        raise Msg("Unknown status")
     a.status = d["v"]
     a.save(update_fields=["status"])
     E.aud(f"{a.code} status → {a.status}")
@@ -1081,6 +1089,8 @@ def a_scan(r, d):
 
 
 def a_scs(r, d):
+    if d.get("v") not in SCAN_SCHEDULES:
+        raise Msg("Unknown schedule")
     sc = Setting.get("scan", {})
     sc["sched"] = d["v"]
     Setting.put("scan", sc)
@@ -1518,6 +1528,8 @@ def a_acct_pwreset(r, d):
     pw = secrets.token_urlsafe(9)
     u.set_password(pw)
     u.save()
+    p.must_change_password = True  # the admin knows this password: the user must replace it at next sign-in
+    p.save(update_fields=["must_change_password"])
     end_sessions(user=u)
     r.session["new_acct"] = {"u": u.username, "pw": pw, "why": "Password reset"}
     from soc.models import PasswordResetRequest
@@ -1598,7 +1610,7 @@ def a_acct_new(r, d):
         raise Msg("Unknown role")
     pw = secrets.token_urlsafe(9)
     u = User.objects.create_user(name, password=pw, first_name=name)
-    Profile.objects.create(user=u, role=role)
+    Profile.objects.create(user=u, role=role, must_change_password=True)
     r.session["new_acct"] = {"u": name, "pw": pw, "why": f"New {role} account"}
     E.aud(f"{r.user.username}: created account {name} ({role})", target=name)
     return f"Account {name} created"
