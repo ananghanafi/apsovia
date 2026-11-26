@@ -74,11 +74,12 @@ class SocTests(TestCase):
         x.refresh_from_db()
         self.assertIn(x.status, ("Executed", "Verified", "Verification failed"))
 
-    def test_tick(self):
+    def test_tick_is_read_only(self):
         n = SecurityEvent.objects.count()
-        r = self.client.post("/api/tick/", {"live": "1", "since": "0"}).json()
+        r = self.client.post("/api/tick/", {"since": "0"}).json()
         self.assertIn("unread", r)
-        self.assertGreater(SecurityEvent.objects.count(), n)
+        self.assertIn("engine", r)
+        self.assertEqual(SecurityEvent.objects.count(), n)  # the browser no longer drives the engine
 
 
 class AuthTests(TestCase):
@@ -519,3 +520,152 @@ class ForgotDeleteQrTests(TestCase):
         r = self.client.get("/account/")
         self.assertContains(r, 'class="acc-qr"')
         self.assertContains(r, "<svg")
+
+
+
+class EngineWorkerTests(TestCase):
+    """manage.py run_engine, demo mode and the simulator switch."""
+
+    @classmethod
+    def setUpTestData(cls):
+        call_command("seed_demo", verbosity=0)
+        _no_mfa_policy()
+        from django.contrib.auth.models import User
+        from soc.models import Profile
+        cls.adm = User.objects.create_superuser("adm", password="x")
+        cls.an = User.objects.create_user("an", password="x")
+        Profile.objects.create(user=cls.an, role="Analyst")
+
+    def act(self, **d):
+        return self.client.post("/api/act/", json.dumps(d), content_type="application/json")
+
+    def test_engine_step_generates_and_publishes_in_demo(self):
+        from soc.models import Setting
+        n = SecurityEvent.objects.count()
+        call_command("run_engine", once=True)
+        self.assertGreater(SecurityEvent.objects.count(), n)
+        self.assertEqual(Setting.get("engine")["state"], "once")
+
+    def test_no_simulation_when_demo_off_or_switched_off(self):
+        from django.test import override_settings
+        from soc.models import Setting
+        n = SecurityEvent.objects.count()
+        with override_settings(DEMO_MODE=False):
+            call_command("run_engine", once=True)
+        self.assertEqual(SecurityEvent.objects.count(), n)
+        Setting.put("sim_on", False)
+        call_command("run_engine", once=True)
+        self.assertEqual(SecurityEvent.objects.count(), n)
+
+    def test_engine_flashes_reach_the_console(self):
+        from soc.management.commands.run_engine import publish
+        import time
+        since = int(time.time() * 1000) - 1
+        publish(["R-1001 fired"])
+        self.client.force_login(self.adm)
+        r = self.client.post("/api/tick/", {"since": str(since)}).json()
+        self.assertIn("R-1001 fired", r["flashes"])
+
+    def test_engine_status_online_offline(self):
+        from soc.management.commands.run_engine import heartbeat
+        from soc.views import engine_status
+        heartbeat("running")
+        self.assertTrue(engine_status()["online"])
+        heartbeat("stopped")
+        self.assertFalse(engine_status()["online"])
+
+    def test_simulator_switch_admin_only_and_demo_only(self):
+        from django.test import override_settings
+        from soc.models import Setting
+        self.client.force_login(self.an)
+        self.assertEqual(self.act(k="sim_toggle").status_code, 403)
+        self.client.force_login(self.adm)
+        self.assertTrue(self.act(k="sim_toggle").json()["ok"])
+        self.assertFalse(Setting.get("sim_on"))
+        with override_settings(DEMO_MODE=False):
+            self.assertFalse(self.act(k="sim_toggle").json()["ok"])
+            self.assertFalse(self.act(k="rand").json()["ok"])
+
+    def test_seed_refused_outside_demo(self):
+        from django.core.management.base import CommandError
+        from django.test import override_settings
+        with override_settings(DEMO_MODE=False), self.assertRaises(CommandError):
+            call_command("seed_demo", verbosity=0)
+
+
+class HardeningTests(TestCase):
+    """Audit log, idle sign-out, lockout storage and MFA secret encryption."""
+
+    @classmethod
+    def setUpTestData(cls):
+        from django.contrib.auth.models import User
+        from soc.models import Profile, Setting
+        Setting.put("zt", {})
+        cls.adm = User.objects.create_user("boss", password="Adm1n-pass!")
+        Profile.objects.create(user=cls.adm, role="Admin", soc_lead=True)
+        cls.an = User.objects.create_user("ana", password="Ana-pass-123!")
+        Profile.objects.create(user=cls.an, role="Analyst")
+
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+
+    def test_audit_records_actor_ip_target(self):
+        from soc.models import AuditLog
+        self.client.force_login(self.adm)
+        self.client.post("/api/act/", json.dumps({"k": "acct_susp", "a": self.an.pk}), content_type="application/json",
+                         REMOTE_ADDR="10.1.2.3")
+        x = AuditLog.objects.first()
+        self.assertEqual((x.actor, x.ip, x.target), ("boss", "10.1.2.3", "ana"))
+
+    def test_audit_is_append_only(self):
+        from django.db import connection, transaction
+        from soc.models import AuditLog
+        from soc.services.engine import aud
+        aud("something")
+        x = AuditLog.objects.first()
+        x.action = "changed"
+        with self.assertRaises(PermissionError):
+            x.save()
+        with self.assertRaises(PermissionError):
+            AuditLog.objects.all().delete()
+        with self.assertRaises(Exception), transaction.atomic(), connection.cursor() as c:
+            c.execute("DELETE FROM soc_auditlog")
+
+    def test_idle_sign_out_ignores_background_polls(self):
+        import time
+        self.client.post("/login/", {"username": "ana", "password": "Ana-pass-123!"})
+        s = self.client.session
+        s["_act"] = time.time() - 29 * 60
+        s.save()
+        self.client.post("/api/tick/", {"since": "0"}, HTTP_X_BACKGROUND="1")  # does not count as activity
+        self.assertLess(self.client.session["_act"], time.time() - 28 * 60)
+        s = self.client.session
+        s["_act"] = time.time() - 31 * 60
+        s.save()
+        r = self.client.get("/alerts/")
+        self.assertRedirects(r, "/login/?idle=1&next=/alerts/", fetch_redirect_response=False)
+        self.assertEqual(self.client.get("/alerts/").status_code, 302)
+        self.assertContains(self.client.get("/login/?idle=1"), "without activity")
+
+    def test_lockout_counter_is_in_the_database(self):
+        from django.conf import settings
+        from django.core.cache import cache
+        self.assertEqual(settings.CACHES["default"]["BACKEND"], "django.core.cache.backends.db.DatabaseCache")
+        self.client.post("/login/", {"username": "ana", "password": "wrong"})
+        self.assertEqual(cache.get("login-fail:ana"), 1)
+
+    def test_mfa_secret_encrypted_at_rest(self):
+        from django.db import connection
+        from soc import mfa
+        p = self.an.soc
+        sec = mfa.new_secret()
+        p.mfa_secret = sec
+        p.save()
+        with connection.cursor() as c:
+            c.execute("SELECT mfa_secret FROM soc_profile WHERE id=%s", [p.pk])
+            raw = c.fetchone()[0]
+        self.assertTrue(raw.startswith("fernet:"))
+        self.assertNotIn(sec, raw)
+        p.refresh_from_db()
+        self.assertEqual(p.mfa_secret, sec)

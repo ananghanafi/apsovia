@@ -1,1 +1,1 @@
-{% load soc %}<div class="ph"><div><h2><span class="hic">{% ic tab %}</span>{{ title }}</h2><span>Updated {{ now|hh }}</span></div>{% if tab != "account" %}<span class="pill"><i class="live"></i>Simulated data</span>{% endif %}</div>
+{% load soc %}<div class="ph"><div><h2><span class="hic">{% ic tab %}</span>{{ title }}</h2><span>Updated {{ now|hh }}</span></div>{% if demo_mode and tab != "account" %}<span class="pill" title="DEMO_MODE=1: data comes from the simulator and seed_demo">Demo data</span>{% endif %}</div>

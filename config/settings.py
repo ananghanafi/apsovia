@@ -143,3 +143,21 @@ LOGIN_URL = 'login'
 LOGIN_REDIRECT_URL = 'dashboard'
 LOGIN_MAX_ATTEMPTS = int(os.getenv('LOGIN_MAX_ATTEMPTS', '5'))
 LOGIN_LOCK_MINUTES = int(os.getenv('LOGIN_LOCK_MINUTES', '15'))
+
+# Demo mode: the simulated traffic generator exists only when this is on.
+DEMO_MODE = os.getenv('DEMO_MODE', '1') == '1'
+
+# Encryption key for MFA secrets (soc.crypto). Comma-separate several keys to rotate.
+MFA_ENCRYPTION_KEY = os.getenv('MFA_ENCRYPTION_KEY', '')
+
+# Sign out after this many minutes without user activity (background polling does not count).
+SESSION_IDLE_MINUTES = int(os.getenv('SESSION_IDLE_MINUTES', '30'))
+
+# Shared cache in PostgreSQL: login lockout counters survive restarts and work across processes.
+# Create the table once with:  python manage.py createcachetable
+CACHES = {
+    'default': {
+        'BACKEND': 'django.core.cache.backends.db.DatabaseCache',
+        'LOCATION': 'apsovia_cache',
+    }
+}

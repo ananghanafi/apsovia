@@ -46,8 +46,11 @@ def fmin(m):
 
 
 # ------------------------------------------------------------------ audit / blocklist
-def aud(text, t=None):
-    AuditLog.objects.create(action=text, t=t or now())
+def aud(text, t=None, target=""):
+    """Append to the audit log. Actor and IP come from the current request or worker (soc.audit)."""
+    from soc.audit import current
+    actor, ip = current()
+    AuditLog.objects.create(action=text, t=t or now(), actor=actor[:150], ip=ip, target=str(target)[:200])
 
 
 def is_bl(ip):
@@ -60,7 +63,7 @@ def add_bl(ip, why, quiet=False):
         return False, "IP is already in the blocklist"
     BlockedIP.objects.create(ip=ip, reason=why)
     if not quiet:
-        aud(f"Block IP {ip} at the firewall")
+        aud(f"Block IP {ip} at the firewall", target=ip)
     return True, f"IP {ip} blocked"
 
 
@@ -604,7 +607,7 @@ def exec_act(x, by, t=None, backfill=False):
               "patch": "Patch the exploited", "restore": "Restore the system"}.get(k)
         if pf:
             done_task(i, pf)
-    aud(f"Response {x.code} executed: {x.title} → {tg}", t)
+    aud(f"Response {x.code} executed ({by}): {x.title} → {tg}", t, target=tg)
 
 
 ATTACK_HOST_EVS = ["malware_detect", "file_encrypt", "shadow_del", "arp_spoof", "cred_intercept", "log_cleared", "audit_off", "av_disabled"]
@@ -693,10 +696,13 @@ def new_ctx(n):
 
 
 @transaction.atomic
-def tick(live=True):
-    """One real-time step (the reference's 1 s liveTick + SLA + response ticks)."""
+def tick(live=True, demo=True):
+    """One engine step, run by the background worker (manage.py run_engine) about once a second.
+
+    live: generate simulated traffic (demo mode with the simulator switched on).
+    demo: allow demo-only behaviour (simulated incident timeline notes)."""
     n = now()
-    if live:
+    if live and demo:
         for _ in range(1 + random.randrange(3)):
             noise()
         if random.random() < .07:
@@ -705,7 +711,8 @@ def tick(live=True):
     ctx = run_engine(n)
     resp_tick(n)
     inc_sla(n, ctx["flashes"])
-    inc_sim()
+    if demo:
+        inc_sim()
     scan_tick(n, ctx["flashes"])
     # retention: keep the last 8 days
     if random.random() < .01:

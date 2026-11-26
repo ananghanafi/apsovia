@@ -1,8 +1,10 @@
 # Laporan Perubahan APSOVIA
 
 **Tanggal:** 26 November 2026
-**Cakupan:** semua perubahan setelah konsol SOC selesai dibangun ulang dengan Django + PostgreSQL, sampai commit pertama di Git.
-**Status uji:** 39 tes otomatis lulus (`python manage.py test soc`).
+**Cakupan:** semua perubahan setelah konsol SOC selesai dibangun ulang dengan Django + PostgreSQL.
+**Status uji:** 50 tes otomatis lulus (`python manage.py test soc`).
+
+**Pembaruan terbaru:** bagian 8, yaitu mesin latar belakang, mode demo, dan pengamanan.
 
 ---
 
@@ -109,16 +111,69 @@ Setiap link dari dashboard menghasilkan jumlah data yang sama dengan angka di ca
 
 ---
 
-## 7. Yang belum dikerjakan (urut prioritas)
+## 8. Mesin latar belakang, mode demo, dan pengamanan (commit kedua)
 
-**Sebaiknya segera, tidak bergantung pada data asli:**
+### 8.1 Mesin deteksi berjalan sendiri
+| Sebelum | Sesudah |
+|---|---|
+| Mesin hanya berjalan saat ada browser yang membuka konsol. Setiap tab menjalankannya setiap 1,5 detik, secara bersamaan | Mesin berjalan sebagai proses terpisah (`python manage.py run_engine`) setiap 1 detik, walaupun tidak ada yang membuka konsol |
+| Lima tab terbuka berarti mesin berjalan 5 kali, dengan risiko alert dobel | Kunci PostgreSQL (advisory lock) memastikan hanya satu mesin yang bekerja. Salinan kedua menunggu dan mengambil alih kalau yang pertama berhenti |
+| Browser menjalankan mesin lewat `/api/tick` | `/api/tick` hanya membaca status dan pesan terbaru dari mesin |
+| Tidak ada tanda kalau mesin berhenti | Header menampilkan **Engine running** atau **Engine offline**. Mesin yang error tidak ikut mati: kesalahannya dicatat, lalu dicoba lagi |
+
+Cara menjalankan APSOVIA sekarang: `scripts/run_dev.sh` menjalankan mesin dan web server sekaligus, dan Ctrl+C menghentikan keduanya.
+
+### 8.2 Mode demo
+- Pengaturan baru `DEMO_MODE` di `.env`. Nilainya `1` untuk demo dan `0` untuk produksi.
+- Dengan `DEMO_MODE=0`:
+  - Tidak ada lalu lintas simulasi, dan tidak ada catatan acak di timeline incident.
+  - Simulasi serangan (Run random attack, Threat Incident) ditolak.
+  - `seed_demo` menolak dijalankan, sehingga data tidak bisa terhapus tanpa sengaja.
+- Toggle **Live** di header diganti menjadi switch **Simulator** khusus Admin, yang berlaku untuk seluruh sistem, bukan per browser. Pengguna non-Admin melihat label "Demo".
+- Label "Simulated data" diganti menjadi **"Demo data"** dan hanya muncul saat mode demo menyala.
+
+### 8.3 Audit log
+- **Kolom baru:** pelaku (`actor`: nama akun, `anonymous`, atau `system:engine`), IP, dan target.
+  - Pelaku dan IP diambil otomatis dari setiap request.
+  - Target diisi untuk tindakan akun, sign-in/out, reset password, eksekusi aksi respons, dan block IP.
+- **Tidak bisa diubah atau dihapus (append-only):**
+  - Aplikasi menolak perubahan dan penghapusan.
+  - **Trigger PostgreSQL** menolak `UPDATE` dan `DELETE` langsung di database. Ini sudah diuji di database asli.
+  - Satu-satunya pengecualian: `seed_demo` di mode demo boleh mengosongkan audit log dengan `TRUNCATE`.
+- Card Audit Trail di Security Incident sekarang menampilkan pelaku dan IP.
+
+**Batasan:** pemilik database, dengan akses superuser PostgreSQL, tetap bisa mematikan trigger. Untuk perlindungan penuh, audit log perlu dikirim juga ke tempat terpisah, misalnya SIEM atau penyimpanan WORM. Ini masuk pekerjaan integrasi.
+
+### 8.4 Logout otomatis saat tidak aktif
+- Pengguna otomatis keluar setelah **30 menit** tanpa aktivitas. Bisa diatur di `.env` lewat `SESSION_IDLE_MINUTES`.
+- Polling latar belakang (status mesin, auto-refresh, notifikasi) **tidak** dihitung sebagai aktivitas, jadi tab yang dibiarkan terbuka tetap keluar setelah 30 menit.
+- Halaman login menampilkan alasannya, dan kejadiannya tercatat di audit log.
+
+### 8.5 Lockout disimpan di database
+Penghitung gagal login dan gagal kode MFA sekarang disimpan di tabel cache PostgreSQL (`apsovia_cache`). Penghitung tidak lagi reset saat server restart, dan tetap benar walaupun server menjalankan lebih dari satu proses.
+
+### 8.6 Rahasia MFA dienkripsi
+- **Enkripsi:** rahasia MFA disimpan terenkripsi dengan Fernet (AES + HMAC) dari library `cryptography`, berupa teks `fernet:…` di database.
+- **Kunci:** `MFA_ENCRYPTION_KEY` ada di `.env`, tidak di database dan tidak di Git. File backup database tidak lagi berisi rahasia MFA yang bisa dipakai.
+- **Akun yang sudah ada:** rahasia MFA milik Alia dan Fachrizal dienkripsi saat migrasi. Sebelum migrasi, database di-backup dulu (`apsovia-20261126-114354.dump`). Kode MFA keduanya tetap berlaku tanpa perlu mendaftar ulang.
+- **Rotasi kunci:** beberapa kunci bisa diisi dipisah koma. Kunci pertama dipakai untuk enkripsi, dan semua kunci bisa mendekripsi.
+
+**Wajib:** simpan salinan `MFA_ENCRYPTION_KEY` di password manager. Kalau kunci ini hilang, semua pengguna MFA perlu reset MFA. Untuk restore database di komputer lain, kunci ini juga harus ikut dipindahkan.
+
+### 8.7 Library baru
+`cryptography` 50.0.2 (beserta `cffi` dan `pycparser`), sudah dicatat di `requirements.txt`.
+
+---
+
+## 9. Yang belum dikerjakan (urut prioritas)
+
+**Sebaiknya segera:**
 1. Memasang jadwal backup harian (lihat 2.3).
-2. Mesin deteksi berjalan di latar belakang. Saat ini mesin hanya berjalan ketika ada browser yang membuka konsol, dan setiap tab menjalankannya secara bersamaan.
-3. Simulator dipisah menjadi "mode demo" yang bisa dimatikan lewat `.env`.
-4. Audit log dengan kolom pelaku, IP, dan target, serta tidak bisa diedit.
-5. Wajib ganti password sementara, aturan password yang lebih ketat, dan logout otomatis saat tidak aktif.
-6. Penghitung lockout disimpan di database. Saat ini reset setiap kali server restart.
-7. Rahasia MFA dienkripsi di database. Saat ini tersimpan sebagai teks biasa, termasuk di dalam file backup.
+2. Menyimpan salinan `MFA_ENCRYPTION_KEY` di password manager (lihat 8.6).
+
+**Sudah selesai di commit kedua:** mesin latar belakang, mode demo, audit log, logout otomatis, lockout di database, dan enkripsi rahasia MFA.
+
+**Ditunda atas keputusan pemilik sistem:** wajib ganti password sementara saat login pertama, dan aturan password yang lebih ketat.
 
 **Saat integrasi data asli:** pipeline ingest log, GeoIP, konektor aksi (firewall, EDR, AD), notifikasi, pembaruan tampilan langsung (SSE), dan tabel ringkasan dashboard. Simulator dan data `seed_demo` harus dimatikan lebih dulu.
 

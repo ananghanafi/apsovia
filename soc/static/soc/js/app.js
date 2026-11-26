@@ -36,7 +36,7 @@
     return fetch(path, { method: "POST", credentials: "same-origin",
       headers: { "Content-Type": "application/json", "X-CSRFToken": csrf, "X-Requested-With": "fetch" },
       body: JSON.stringify(data) }).then(function (r) {
-        if (r.status === 401) { location.href = "/login/?next=" + encodeURIComponent(location.pathname); return new Promise(function () {}); }
+        if (r.status === 401) { location.href = "/login/?ended=1&next=" + encodeURIComponent(location.pathname); return new Promise(function () {}); }
         return r.json();
       });
   }
@@ -48,7 +48,10 @@
   function refreshMain(force) {
     if (refreshing || (!force && busy())) return Promise.resolve();
     refreshing = true;
-    return fetch(location.pathname + location.search, { credentials: "same-origin" }).then(function (r) { return r.text(); }).then(function (html) {
+    return fetch(location.pathname + location.search, { credentials: "same-origin", headers: force ? {} : { "X-Background": "1" } }).then(function (r) {
+      if (r.redirected && /\/login\//.test(r.url)) { location.href = r.url; return new Promise(function () {}); }
+      return r.text();
+    }).then(function (html) {
       var doc = new DOMParser().parseFromString(html, "text/html"), nv = doc.getElementById("v");
       if (nv) { var y = window.scrollY; $("#v").innerHTML = nv.innerHTML; window.scrollTo(0, y); initPage(); }
       var nb = doc.getElementById("bn"); if (nb) { $("#bn").textContent = nb.textContent; $("#bn").style.display = nb.style.display; }
@@ -134,7 +137,7 @@
   /* ---------------- notifications ---------------- */
   var nsel = null;
   function loadNotif() {
-    return fetch("/partials/notifications/" + (nsel ? "?sel=" + encodeURIComponent(nsel) : ""), { credentials: "same-origin" })
+    return fetch("/partials/notifications/" + (nsel ? "?sel=" + encodeURIComponent(nsel) : ""), { credentials: "same-origin", headers: { "X-Background": "1" } })
       .then(function (r) { return r.text(); }).then(function (h) {
         var np = $("#np"), o = np.querySelector(".nl"), sc = o ? o.scrollTop : 0;
         np.innerHTML = h; o = np.querySelector(".nl"); if (o) o.scrollTop = sc;
@@ -191,20 +194,23 @@
   }
   second(); setInterval(second, 1000);
 
-  /* ---------------- real-time loop ---------------- */
-  var live = $("#auto");
-  try { live.checked = localStorage.getItem("apsovia-live") !== "0"; } catch (x) {}
-  live.addEventListener("change", function () { try { localStorage.setItem("apsovia-live", live.checked ? "1" : "0"); } catch (x) {} });
+  /* ---------------- status poll (the engine itself runs on the server: manage.py run_engine) ---------------- */
+  function setEngine(on) {
+    var e = $("#eng"); if (!e) return;
+    e.classList.toggle("on", !!on);
+    $("#engt").textContent = on ? "Engine running" : "Engine offline";
+  }
   var ticking = false;
   function tick() {
     if (ticking || document.hidden) return; ticking = true;
-    var f = new URLSearchParams({ live: live.checked ? "1" : "0", since: String(since) });
-    fetch("/api/tick/", { method: "POST", credentials: "same-origin", headers: { "X-CSRFToken": csrf }, body: f })
+    var f = new URLSearchParams({ since: String(since) });
+    fetch("/api/tick/", { method: "POST", credentials: "same-origin", headers: { "X-CSRFToken": csrf, "X-Background": "1" }, body: f })
       .then(function (r) {
-        if (r.status === 401) { location.href = "/login/?next=" + encodeURIComponent(location.pathname); return new Promise(function () {}); }
+        if (r.status === 401) { location.href = "/login/?ended=1&next=" + encodeURIComponent(location.pathname); return new Promise(function () {}); }
         return r.json();
       }).then(function (r) {
         since = r.now || Date.now();
+        setEngine(r.engine);
         (r.flashes || []).forEach(flash);
         if (r.toast) toast(r.toast);
         setBadge(r.unread);
@@ -215,7 +221,7 @@
   var last = Date.now();
   setInterval(function () {
     var every = +body.dataset.refresh;
-    if (!every || !live.checked || document.hidden) return;
+    if (!every || document.hidden) return;
     if (Date.now() - last >= every * 1000) { last = Date.now(); refreshMain(false); }
   }, 500);
 

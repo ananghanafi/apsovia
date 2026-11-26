@@ -5,6 +5,7 @@ import re
 from collections import Counter as Cnt
 from datetime import datetime, timedelta
 
+from django.conf import settings
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Count, Q, Sum
@@ -60,7 +61,9 @@ def base(request, tab, **kw):
            "std_menu": [(n, k) for n, k in C.STD_MENU if rbac.can_read(u, rbac.TAB_RES[k])],
            "refresh": REFRESH.get(tab, 0), "unread": Alert.objects.filter(read=False).count() if can_alert else 0,
            "can_alert": can_alert, "soc_role": role, "soc_lead": lead,
-           "page_level": rbac.level(u, rbac.TAB_RES[tab]) if tab in rbac.TAB_RES else "RW", "deny": ",".join(rbac.denied_actions(u))}
+           "page_level": rbac.level(u, rbac.TAB_RES[tab]) if tab in rbac.TAB_RES else "RW",
+           "demo_mode": settings.DEMO_MODE, "sim_on": settings.DEMO_MODE and Setting.get("sim_on", True),
+           "engine": engine_status(), "deny": ",".join(rbac.denied_actions(u))}
     ctx.update(kw)
     return ctx
 
@@ -872,18 +875,29 @@ def act_label(a):
 
 
 # ====================================================================== tick
+def engine_status():
+    """Read the background engine heartbeat (written by manage.py run_engine)."""
+    import time
+    e = Setting.get("engine") or {}
+    age = (time.time() * 1000 - e.get("beat", 0)) / 1000
+    online = e.get("state") == "running" and age < 15
+    return {"online": online, "age": round(age), "state": e.get("state", "never started")}
+
+
 @require_POST
 def tick(request):
-    live = request.POST.get("live") == "1"
-    flashes = E.tick(live=live)
+    """Read-only status poll from open consoles. The engine itself runs in run_engine."""
     since = int(request.POST.get("since") or 0)
+    flashes = [f for t, f in (Setting.get("flashlog") or []) if since and t > since]
     toasts = []
     for a in Alert.objects.filter(t__gte=timezone.now() - timedelta(minutes=10), severity__in=["High", "Critical"])[:20]:
         last = a.hist[-1][0] if a.hist else 0
         if since and last > since and a.hist[-1][1] in ("High", "Critical"):
             toasts.append({"id": a.code, "sev": a.severity, "title": a.title, "asset": a.asset, "ip": a.ip})
-    return JsonResponse({"flashes": flashes, "toast": toasts[0] if toasts else None,
-                         "unread": Alert.objects.filter(read=False).count(), "now": int(timezone.now().timestamp() * 1000)})
+    st = engine_status()
+    return JsonResponse({"flashes": flashes, "toast": toasts[0] if toasts else None, "engine": st["online"],
+                         "unread": Alert.objects.filter(read=False).count() if rbac.can_read(request.user, "Alert") else 0,
+                         "now": int(timezone.now().timestamp() * 1000)})
 
 
 # ====================================================================== actions
@@ -1271,6 +1285,8 @@ def a_isev(r, d):
 
 # ---- engine / response
 def a_sim(r, d):
+    if not settings.DEMO_MODE:
+        raise Msg("Attack simulation is only available in demo mode")
     m, lv = int(d["m"]), d["lv"]
     if lv not in C.SEVN:
         raise Msg("Unknown level")
@@ -1280,6 +1296,8 @@ def a_sim(r, d):
 
 
 def a_rand(r, d):
+    if not settings.DEMO_MODE:
+        raise Msg("Attack simulation is only available in demo mode")
     m, lv = random.randrange(10), random.choice(C.SEVN)
     E.launch(m, lv)
     return f"Random attack: {C.ATK[m]['n']} ({lv})"
@@ -1379,7 +1397,7 @@ def a_acct_role(r, d):
         raise Msg("At least one active Admin must remain")
     p.role = role
     p.save(update_fields=["role"])
-    E.aud(f"{r.user.username}: role of {u.username} set to {role}")
+    E.aud(f"{r.user.username}: role of {u.username} set to {role}", target=u.username)
     return f"{u.username} is now {role}"
 
 
@@ -1387,7 +1405,7 @@ def a_acct_lead(r, d):
     u, p = _acct(r, d)
     p.soc_lead = not p.soc_lead
     p.save(update_fields=["soc_lead"])
-    E.aud(f"{r.user.username}: SOC Lead {'granted to' if p.soc_lead else 'removed from'} {u.username}")
+    E.aud(f"{r.user.username}: SOC Lead {'granted to' if p.soc_lead else 'removed from'} {u.username}", target=u.username)
     return f"SOC Lead {'granted to' if p.soc_lead else 'removed from'} {u.username}"
 
 
@@ -1401,7 +1419,7 @@ def a_acct_susp(r, d):
     u.is_active = not u.is_active
     u.save(update_fields=["is_active"])
     n = 0 if u.is_active else end_sessions(user=u)
-    E.aud(f"{r.user.username}: account {u.username} {'re-activated' if u.is_active else f'suspended, {n} session(s) signed out'}")
+    E.aud(f"{r.user.username}: account {u.username} {'re-activated' if u.is_active else f'suspended, {n} session(s) signed out'}", target=u.username)
     return f"{u.username} {'activated' if u.is_active else 'suspended and signed out'}"
 
 
@@ -1411,7 +1429,7 @@ def a_acct_mfareset(r, d):
         raise Msg("MFA is not set up for this account")
     p.mfa_enabled, p.mfa_secret, p.backup_codes, p.mfa_since = False, "", [], None
     p.save()
-    E.aud(f"{r.user.username}: MFA reset for {u.username}")
+    E.aud(f"{r.user.username}: MFA reset for {u.username}", target=u.username)
     return f"MFA reset for {u.username}; they will set it up again at next sign-in"
 
 
@@ -1426,7 +1444,7 @@ def a_acct_pwreset(r, d):
     r.session["new_acct"] = {"u": u.username, "pw": pw, "why": "Password reset"}
     from soc.models import PasswordResetRequest
     PasswordResetRequest.objects.filter(user=u).delete()
-    E.aud(f"{r.user.username}: password reset for {u.username}")
+    E.aud(f"{r.user.username}: password reset for {u.username}", target=u.username)
     return f"Password reset for {u.username}"
 
 
@@ -1434,7 +1452,7 @@ def a_acct_endall(r, d):
     from soc.auth import end_sessions
     u, p = _acct(r, d)
     n = end_sessions(user=u, keep=r.session.session_key)
-    E.aud(f"{r.user.username}: signed out {n} session(s) of {u.username}")
+    E.aud(f"{r.user.username}: signed out {n} session(s) of {u.username}", target=u.username)
     return f"{n} session{'s' if n != 1 else ''} signed out"
 
 
@@ -1446,7 +1464,7 @@ def a_acct_end(r, d):
         raise Msg("Use Sign out to end your own current session")
     s = LoginSession.objects.select_related("user").get(session_key=k)
     end_sessions(keys=[k])
-    E.aud(f"{r.user.username}: ended session of {s.user.username} ({s.ip})")
+    E.aud(f"{r.user.username}: ended session of {s.user.username} ({s.ip})", target=s.user.username)
     return "Session signed out"
 
 
@@ -1460,7 +1478,7 @@ def a_acct_del(r, d):
     name = u.username
     end_sessions(user=u)
     u.delete()
-    E.aud(f"{r.user.username}: account {name} deleted permanently")
+    E.aud(f"{r.user.username}: account {name} deleted permanently", target=name)
     return f"Account {name} deleted"
 
 
@@ -1468,7 +1486,7 @@ def a_acct_reqdone(r, d):
     from soc.models import PasswordResetRequest
     x = PasswordResetRequest.objects.select_related("user").get(pk=int(d["a"]))
     x.delete()
-    E.aud(f"{r.user.username}: dismissed password reset request from {x.user.username}")
+    E.aud(f"{r.user.username}: dismissed password reset request from {x.user.username}", target=x.user.username)
     return "Request dismissed"
 
 
@@ -1486,8 +1504,17 @@ def a_acct_new(r, d):
     u = User.objects.create_user(name, password=pw, first_name=name)
     Profile.objects.create(user=u, role=role)
     r.session["new_acct"] = {"u": name, "pw": pw, "why": f"New {role} account"}
-    E.aud(f"{r.user.username}: created account {name} ({role})")
+    E.aud(f"{r.user.username}: created account {name} ({role})", target=name)
     return f"Account {name} created"
+
+
+def a_sim_toggle(r, d):
+    if not settings.DEMO_MODE:
+        raise Msg("The simulator is not available: DEMO_MODE is off")
+    on = not Setting.get("sim_on", True)
+    Setting.put("sim_on", on)
+    E.aud(f"Demo traffic simulator {'started' if on else 'stopped'}", target="simulator")
+    return f"Simulator {'on' if on else 'off'}"
 
 
 ACTIONS = {k[2:]: v for k, v in globals().items() if k.startswith("a_") and callable(v)}

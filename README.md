@@ -95,3 +95,21 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.apsovia.backup.plist
 ```
 
 Backups contain password hashes and MFA secrets. Keep `~/APSOVIA-backups` private. It is outside the project and is never committed.
+
+## Running: web server + engine
+
+The SOC engine (detection, incident SLA, automatic response, verification, scans) runs as its own process. It keeps working when nobody has the console open:
+
+```
+scripts/run_dev.sh                   # engine + web server on :8080, Ctrl+C stops both
+python manage.py run_engine          # engine only (one copy at a time, guarded by a PostgreSQL advisory lock)
+python manage.py run_engine --once   # a single step
+```
+
+The header shows **Engine running** or **Engine offline**. Browsers only poll `/api/tick/` for status and never run the engine.
+
+- `DEMO_MODE=1` makes the traffic simulator available. In that mode the header has a **Simulator** switch for Admins, and pages show "Demo data". With `DEMO_MODE=0`, no simulated traffic is generated, attack simulation is refused, and `seed_demo` refuses to run.
+- **Audit log.** Each entry records the actor, client IP and target. The log is append-only: the app refuses changes and a PostgreSQL trigger blocks UPDATE and DELETE. Only `seed_demo` (demo mode) may clear it, with TRUNCATE.
+- **Idle sign-out.** Users are signed out after `SESSION_IDLE_MINUTES` (default 30) without activity. Background polling does not count as activity.
+- **Lockout counters** live in the database cache table `apsovia_cache`, created with `python manage.py createcachetable`.
+- **MFA secrets** are encrypted at rest with `MFA_ENCRYPTION_KEY` from `.env`, using Fernet. Back up this key separately, for example in a password manager. Database backups do not contain it, and without it every MFA user needs an MFA reset.

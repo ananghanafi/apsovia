@@ -13,6 +13,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 from soc import mfa, rbac
+from soc.audit import acting
 from soc.models import LoginSession, Profile, Setting
 
 MAX_ATTEMPTS = getattr(settings, "LOGIN_MAX_ATTEMPTS", 5)
@@ -91,8 +92,10 @@ def _finish(request, user, remember, nxt, via_mfa):
     login(request, user)
     if not remember:
         request.session.set_expiry(0)
+    request.session["_act"] = time.time()
     track_session(request, user, via_mfa)
-    aud(f"Sign-in: {user.username} from {client_ip(request)}" + (" (MFA)" if via_mfa else ""))
+    with acting(user.username, client_ip(request)):
+        aud(f"Sign-in: {user.username} from {client_ip(request)}" + (" (MFA)" if via_mfa else ""), target=user.username)
     if mfa_required(user) and not profile(user).mfa_enabled:
         return redirect(reverse("account") + "?setup=1")
     return redirect(_safe_next(request, nxt) or home_url(user))
@@ -108,6 +111,10 @@ def login_view(request):
         ctx["info"] = "Password changed. Sign in with your new password."
     if request.GET.get("expired"):
         ctx["info"] = "Verification timed out. Sign in again."
+    if request.GET.get("idle"):
+        ctx["info"] = f"You were signed out after {settings.SESSION_IDLE_MINUTES} minutes without activity."
+    elif request.GET.get("ended"):
+        ctx["info"] = "Your session has ended. Sign in again."
     if request.method == "POST":
         u = request.POST.get("username", "")
         ctx["username"] = u
@@ -224,7 +231,7 @@ def forgot_view(request):
                     end_sessions(user=user)
                     cache.delete(_key(un))
                     PasswordResetRequest.objects.filter(user=user).delete()
-                    aud(f"Password reset (self-service, {'MFA code' if st else 'backup code'}): {un} from {client_ip(request)}")
+                    aud(f"Password reset (self-service, {'MFA code' if st else 'backup code'}): {un} from {client_ip(request)}", target=un)
                     return redirect(reverse("login") + "?reset=done")
             else:
                 left = _fail(un)
@@ -233,7 +240,7 @@ def forgot_view(request):
         else:
             if user and not PasswordResetRequest.objects.filter(user=user).exists():
                 PasswordResetRequest.objects.create(user=user, ip=client_ip(request))
-                aud(f"Password reset requested: {un} from {client_ip(request)}")
+                aud(f"Password reset requested: {un} from {client_ip(request)}", target=un)
             ctx["sent"] = True
     return render(request, "soc/auth/forgot.html", ctx)
 
@@ -259,7 +266,7 @@ def no_access(request):
 def logout_view(request):
     from soc.services.engine import aud
     if request.user.is_authenticated:
-        aud(f"Sign-out: {request.user.username}")
+        aud(f"Sign-out: {request.user.username}", target=request.user.username)
         LoginSession.objects.filter(session_key=request.session.session_key).delete()
     logout(request)
     return redirect("login")
@@ -267,11 +274,22 @@ def logout_view(request):
 
 # ------------------------------------------------------------------ middleware
 class LoginRequiredMiddleware:
+    """Login required, MFA enrolment when policy demands it, idle sign-out, and audit context."""
+
     def __init__(self, get_response):
         self.get_response = get_response
 
     def __call__(self, request):
+        actor = request.user.username if request.user.is_authenticated else "anonymous"
+        with acting(actor, client_ip(request)):
+            return self._handle(request)
+
+    def _handle(self, request):
         p = request.path
+        if request.user.is_authenticated and self._idle_out(request):
+            if p.startswith(("/api/", "/partials/")):
+                return JsonResponse({"error": "Session expired"}, status=401)
+            return redirect(f"{reverse('login')}?idle=1&next={p}")
         if not request.user.is_authenticated:
             if not p.startswith(PUBLIC):
                 if p.startswith(("/api/", "/partials/")):
@@ -284,6 +302,23 @@ class LoginRequiredMiddleware:
                 return JsonResponse({"ok": False, "flash": "Set up MFA first"}, status=403)
             return redirect(reverse("account") + "?setup=1")
         return self.get_response(request)
+
+    @staticmethod
+    def _idle_out(request):
+        """Sign out after SESSION_IDLE_MINUTES without user activity. Background polls
+        (header X-Background: 1) do not count as activity, so an open tab still times out."""
+        from soc.services.engine import aud
+        now, limit = time.time(), settings.SESSION_IDLE_MINUTES * 60
+        last = request.session.get("_act")
+        if last and now - last > limit:
+            u = request.user.username
+            aud(f"Signed out after {settings.SESSION_IDLE_MINUTES} min without activity: {u}", target=u)
+            LoginSession.objects.filter(session_key=request.session.session_key).delete()
+            logout(request)
+            return True
+        if request.headers.get("X-Background") != "1" or last is None:
+            request.session["_act"] = now
+        return False
 
     @staticmethod
     def _touch(request):

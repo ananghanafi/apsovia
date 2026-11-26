@@ -5,6 +5,8 @@ lives here. Static reference catalogs (attack methods, standards text,
 compliance baselines) live in ``soc.catalog``.
 """
 from django.db import models
+
+from soc.crypto import EncryptedCharField
 from django.utils import timezone
 
 SEVERITIES = ["Critical", "High", "Medium", "Low"]
@@ -189,12 +191,34 @@ class BlockedIP(models.Model):
         ordering = ["-t", "-id"]
 
 
+class AuditQuerySet(models.QuerySet):
+    def update(self, **kw):
+        raise PermissionError("The audit log is append-only")
+
+    def delete(self):
+        raise PermissionError("The audit log is append-only")
+
+
 class AuditLog(models.Model):
-    t = models.DateTimeField(default=timezone.now)
+    """Append-only: rows can be added, never changed or removed (also enforced by a database trigger)."""
+    t = models.DateTimeField(default=timezone.now, db_index=True)
     action = models.TextField()
+    actor = models.CharField(max_length=150, default="system", db_index=True)  # account name, or system:*
+    ip = models.GenericIPAddressField(null=True, blank=True)
+    target = models.CharField(max_length=200, blank=True)
+
+    objects = AuditQuerySet.as_manager()
 
     class Meta:
         ordering = ["-t", "-id"]
+
+    def save(self, *a, **kw):
+        if self.pk and not kw.get("force_insert"):
+            raise PermissionError("The audit log is append-only")
+        super().save(*a, **kw)
+
+    def delete(self, *a, **kw):
+        raise PermissionError("The audit log is append-only")
 
 
 class IOCFeed(models.Model):
@@ -368,7 +392,7 @@ class Profile(models.Model):
     role = models.CharField(max_length=16, choices=ROLES, default="Viewer")
     soc_lead = models.BooleanField(default=False, help_text="May approve/reject response actions and change response policy")
     mfa_enabled = models.BooleanField(default=False)
-    mfa_secret = models.CharField(max_length=64, blank=True)
+    mfa_secret = EncryptedCharField(max_length=255, blank=True)  # encrypted at rest (soc.crypto)
     mfa_last_step = models.BigIntegerField(default=0)  # last accepted TOTP step (replay protection)
     mfa_since = models.DateTimeField(null=True, blank=True)
     backup_codes = models.JSONField(default=list, blank=True)  # sha256 hashes

@@ -25,6 +25,10 @@ class Command(BaseCommand):
     help = "Wipe and seed the APSOVIA demo dataset (PostgreSQL)."
 
     def handle(self, *a, **k):
+        from django.conf import settings
+        from django.core.management.base import CommandError
+        if not settings.DEMO_MODE:
+            raise CommandError("seed_demo wipes all SOC data and is only allowed with DEMO_MODE=1")
         random.seed(7)
         with transaction.atomic():
             self.wipe()
@@ -39,7 +43,10 @@ class Command(BaseCommand):
 
     # ------------------------------------------------------------------
     def wipe(self):
-        for M in (ResponseAction, Alert, Incident, SecurityEvent, BlockedIP, AuditLog, IOCFeed, Vulnerability, ScanRun,
+        from django.db import connection
+        with connection.cursor() as c:  # the audit log is append-only; only a full demo reset may clear it
+            c.execute("TRUNCATE soc_auditlog")
+        for M in (ResponseAction, Alert, Incident, SecurityEvent, BlockedIP, IOCFeed, Vulnerability, ScanRun,
                   Risk, UserSession, SocUser, FirewallRule, IpsSignature, Host, EncryptedAsset, DlpPolicy, DlpIncident,
                   LogSource, PlaybookCheck, Setting, Counter, DetectionRule):
             M.objects.all().delete()

@@ -22,7 +22,7 @@ _A = {
     ("IAM", "R"): "zt",
     ("DLP", "W"): "dlpa dlpt rot",
     ("DLP", "R"): "dlpscan",
-    ("SIEM", "W"): "rule sim rand",
+    ("SIEM", "W"): "rule sim rand sim_toggle",
     ("SIEM", "R"): "look",
 }
 ACTION_RULE = {k: rl for rl, ks in _A.items() for k in ks.split()}
