@@ -14,6 +14,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 cp .env.example .env                  # isi kredensial PostgreSQL & secret key
 createdb apsovia
 .venv/bin/python manage.py migrate
+.venv/bin/python manage.py createcachetable   # tabel cache lockout login (apsovia_cache)
 .venv/bin/python manage.py seed_demo  # reference dataset + 7 days history, processed by the engine
 .venv/bin/python manage.py runserver
 ```
