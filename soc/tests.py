@@ -1111,3 +1111,20 @@ class CriticalEmailTests(TestCase):
         self.assertEqual((key, body["app_uuid"]), ("k", "56"))
         self.assertTrue(body["title"].startswith("[APSOVIA] CRITICAL SECURITY ALERT — "))
         self.assertIn("APSOVIA Security Operations Center", body["content"])
+        self.assertNotIn("<", body["content"])  # plain text: the gateway shows tags literally
+        self.assertIn("Incident ID:", body["content"])
+
+
+    @override_settings(EMAIL_HOST="", NOTIFY_TRANSPORT="smtp", NOTIFY_CRITICAL_EMAILS="aliapatriciaaa@gmail.com")
+    def test_failed_smtp_test_is_never_retried(self):
+        from django.core.management.base import CommandError
+        from soc import notify
+        from soc.models import NotificationLog
+        with self.assertRaises(CommandError):
+            call_command("notify_test")
+        n = NotificationLog.objects.get(kind="smtp_test")
+        self.assertEqual((n.status, n.attempts), ("failed", 1))
+        NotificationLog.objects.filter(pk=n.pk).update(next_attempt=E.now())
+        self.assertEqual(notify.deliver_due(), 0)
+        n.refresh_from_db()
+        self.assertEqual(n.attempts, 1)

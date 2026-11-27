@@ -144,7 +144,7 @@ def _certifi():
         return None
 
 
-def _blast_send(to, subject, html):
+def _blast_send(to, subject, content):
     """POST one email to the Blast Gateway (one recipient per request). Returns the provider id."""
     import json
     import urllib.error
@@ -153,7 +153,7 @@ def _blast_send(to, subject, html):
     if not (s.BLAST_BASE_URL and s.BLAST_APP_UUID and s.BLAST_CLIENT_KEY and s.BLAST_SECRET_TOKEN):
         raise RuntimeError("Blast Gateway is not configured (BLAST_* settings in .env)")
     body = json.dumps({"app_uuid": str(s.BLAST_APP_UUID), "name": to.split("@")[0], "email": to,
-                       "title": subject, "content": html}).encode()
+                       "title": subject, "content": content}).encode()
     req = urllib.request.Request(s.BLAST_BASE_URL.rstrip("/") + "/api/v1/notify/email-external", data=body, method="POST",
                                  headers={"X-Client-Key": s.BLAST_CLIENT_KEY, "X-Secret-Token": s.BLAST_SECRET_TOKEN,
                                           "Content-Type": "application/json", "Accept": "application/json",
@@ -218,12 +218,13 @@ def deliver(n):
     errs = []
     try:
         if settings.NOTIFY_TRANSPORT == "blast":
-            html = _html_for(n)
+            # The gateway wraps "content" in its own template and shows it as plain text (HTML tags would
+            # appear literally), keeping line breaks, so the plain-text body is sent.
             for to in n.recipients:
                 if done.get(to, {}).get("status") == "queued":
                     continue  # already accepted on an earlier attempt: never send twice
                 try:
-                    pid = _blast_send(to, n.subject, html)
+                    pid = _blast_send(to, n.subject, n.body)
                     done[to] = {"status": "queued", "id": pid, "t": timezone.now().isoformat()}
                 except Exception as e:
                     done[to] = {"status": "failed", "t": timezone.now().isoformat()}
@@ -246,7 +247,9 @@ def deliver(n):
         return True
     err = " | ".join(errs)[:500]
     n.errors = (n.errors or []) + [[now.isoformat(), err]]
-    if n.attempts <= len(RETRY_MINUTES):
+    if n.kind == "smtp_test":
+        n.status = "failed"  # a manual test is never retried in the background
+    elif n.attempts <= len(RETRY_MINUTES):
         n.status, n.next_attempt = "pending", now + timedelta(minutes=RETRY_MINUTES[n.attempts - 1])
     else:
         n.status = "failed"
