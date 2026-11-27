@@ -1186,3 +1186,123 @@ class CriticalEmailTests(TestCase):
         self.assertEqual(notify.deliver_due(), 0)
         n.refresh_from_db()
         self.assertEqual(n.attempts, 1)
+
+
+class ActionOutputFixTests(TestCase):
+    """Honest action outputs, escalation emails, protected list, deterministic High incidents, real owners."""
+
+    @classmethod
+    def setUpTestData(cls):
+        call_command("seed_demo", verbosity=0)
+        _no_mfa_policy()
+        from django.contrib.auth.models import User
+        from soc.models import Profile
+        cls.adm = User.objects.create_superuser("adm", password="x")
+        cls.ana = User.objects.create_user("ana", password="x")
+        Profile.objects.create(user=cls.ana, role="Analyst")
+        cls.vw = User.objects.create_user("vw", password="x")
+        Profile.objects.create(user=cls.vw, role="Viewer")
+
+    def act(self, **d):
+        return self.client.post("/api/act/", json.dumps(d), content_type="application/json").json()
+
+    def inc(self, origin="simulated", sev="High"):
+        i = E.new_inc("Test incident", sev, auto=True, assets=["web-prod-01"], iocs=[{"t": "IP", "v": "198.18.5.5"}], origin=origin)
+        return i
+
+    # 1. escalate / management update
+    @override_settings(NOTIFY_ESCALATION_EMAILS="aliapatriciaaa@gmail.com")
+    def test_escalate_real_incident_queues_email_and_honest_timeline(self):
+        from soc.models import NotificationLog
+        self.client.force_login(self.ana)
+        i = self.inc(origin="ingested")
+        r = self.act(k="iesc", i=i.code)
+        self.assertIn("escalation email queued to aliapatriciaaa@gmail.com", r["flash"])
+        n = NotificationLog.objects.get(kind="escalation")
+        self.assertEqual(n.recipients, ["aliapatriciaaa@gmail.com"])
+        self.assertIn("ESCALATION", n.subject)
+        self.assertIn(i.code, n.body)
+        tl = i.timeline.first().tx
+        self.assertNotIn("CISO and management notified", tl)
+        self.assertIn("escalation email queued", tl)
+        self.act(k="icomm", i=i.code)
+        self.assertTrue(NotificationLog.objects.filter(kind="mgmt_update", incident=i).exists())
+
+    @override_settings(NOTIFY_ESCALATION_EMAILS="aliapatriciaaa@gmail.com")
+    def test_escalate_demo_incident_sends_nothing_and_says_so(self):
+        from soc.models import NotificationLog
+        self.client.force_login(self.ana)
+        i = self.inc(origin="simulated")
+        r = self.act(k="iesc", i=i.code)
+        self.assertIn("no email sent (incident built from simulated/demo data)", r["flash"])
+        r = self.act(k="icomm", i=i.code)
+        self.assertIn("no email sent", r["flash"])
+        self.assertFalse(NotificationLog.objects.exists())
+
+    # 2. reset credentials
+    def test_reset_credentials_is_labelled_as_manual_record(self):
+        self.client.force_login(self.ana)
+        i = self.inc()
+        r = self.act(k="icred", i=i.code)
+        self.assertIn("Manual credential reset recorded", r["flash"])
+        self.assertNotIn("simulated", i.timeline.first().tx)
+        self.assertContains(self.client.get(f"/cases/?i={i.code}"), "Record manual credential reset")
+
+    # 3. device actions are honest
+    def test_device_actions_say_recorded_in_apsovia_only(self):
+        self.client.force_login(self.adm)
+        a = Alert.objects.exclude(ip="").first()
+        BlockedIP.objects.filter(ip=a.ip).delete()
+        self.assertIn("Recorded in APSOVIA only: no firewall connector", self.act(k="blk", a=a.code)["flash"])
+        self.assertIn("no EDR connector", self.act(k="iso", a=a.code)["flash"])
+        self.assertContains(self.client.get("/intel/"), "Not connected to real devices yet")
+
+    # 4. protected list
+    def test_protected_list_blocks_every_path(self):
+        from soc.models import ResponseAction, Setting
+        self.client.force_login(self.adm)
+        r = self.act(k="prot_save", pips="198.18.9.0/24\nnot-an-ip", phosts="", paccts="")
+        self.assertFalse(r["ok"])
+        self.assertTrue(self.act(k="prot_save", pips="198.18.9.0/24", phosts="web-prod-01", paccts="dimas")["ok"])
+        self.assertIn("protected list", self.act(k="blkip", a="198.18.9.7")["flash"])
+        self.assertFalse(BlockedIP.objects.filter(ip="198.18.9.7").exists())
+        a = Alert.objects.exclude(ip="").first()
+        a.asset = "web-prod-01"
+        a.save()
+        self.assertIn("protected list", self.act(k="iso", a=a.code)["flash"])
+        x = ResponseAction.objects.create(code="RSP-T1", alert=a, method=0, key="blk", title="Block", target="198.18.9.8",
+                                          risk="Low", status="Recommended", t=E.now())
+        self.assertFalse(E.exec_act(x, "Auto (low risk)"))
+        x.refresh_from_db()
+        self.assertEqual(x.status, "Rejected")
+        self.assertFalse(BlockedIP.objects.filter(ip="198.18.9.8").exists())
+        self.client.force_login(self.ana)
+        self.assertFalse(self.act(k="prot_save", pips="", phosts="", paccts="")["ok"])  # Admin only
+
+    # 5. deterministic High incidents
+    def test_every_high_alert_gets_an_incident(self):
+        from soc.models import Counter
+        for k in range(4):
+            ip = f"198.18.7.{10 + k}"
+            steps = E.spec(0, 2)  # High
+            t0 = E.now() - E.timedelta(seconds=30)
+            objs = [E.finalize(E.build_event(ev, t0 + off * E.ms, **dict(o, ip=ip)), set()) for off, ev, o in steps]
+            SecurityEvent.objects.bulk_create(objs)
+            Counter.add("evn", len(objs))
+            E.run_engine(E.now())
+            a = Alert.objects.filter(ip=ip).first()
+            self.assertEqual(a.severity, "High")
+            self.assertIsNotNone(a.incident, f"High alert {ip} has no incident")
+
+    # 6. owners are APSOVIA accounts
+    def test_owner_choices_are_apsovia_accounts(self):
+        from soc.views import owner_choices
+        self.client.force_login(self.ana)
+        i = self.inc()
+        self.assertEqual(owner_choices()[0], "Unassigned")
+        self.assertIn("ana", owner_choices())
+        self.assertNotIn("vw", owner_choices())  # Viewer cannot handle incidents
+        self.assertFalse(self.act(k="iown", i=i.code, v="Rina Putri")["ok"])
+        self.assertTrue(self.act(k="iown", i=i.code, v="adm")["ok"])
+        self.act(k="iack", i=self.inc().code)
+        self.assertEqual(type(i).objects.order_by("-id").first().owner, "ana")

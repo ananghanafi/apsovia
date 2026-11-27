@@ -58,12 +58,17 @@ def is_bl(ip):
 
 
 def add_bl(ip, why, quiet=False):
-    """Return (ok, message)."""
+    """Return (ok, message). Never blocks an IP on the protected list (soc/protect.py)."""
+    from soc import protect
+    if protect.ip_protected(ip):
+        if not quiet:
+            aud(f"Block of {ip} refused: IP is on the protected list", target=ip)
+        return False, f"{ip} is on the protected list and cannot be blocked"
     if BlockedIP.objects.filter(ip=ip).exists():
         return False, "IP is already in the blocklist"
     BlockedIP.objects.create(ip=ip, reason=why)
     if not quiet:
-        aud(f"Block IP {ip} at the firewall", target=ip)
+        aud(f"Block IP {ip} (APSOVIA blocklist; firewall not connected yet)", target=ip)
     return True, f"IP {ip} blocked"
 
 
@@ -507,7 +512,7 @@ def inc_ingest(a, flashes):
             op.save(update_fields=["sev"])
             tl(op, "sla", f"Severity automatically raised to {sv} (SLA recalculated)")
             notify_critical(op, a)
-    elif sv == "Critical" or random.random() < .5:
+    else:  # every High/Critical alert without an open correlated incident gets one (deterministic)
         n = new_inc(a.title, sv, auto=True, assets=[a.asset], iocs=[{"t": "IP", "v": a.ip}], tech=[a.technique],
                     origin=a.origin)
         a.incident = n
@@ -593,6 +598,21 @@ def blk_after(ip, t):
 def exec_act(x, by, t=None, backfill=False):
     a, i, k, tg = x.alert, x.incident, x.key, str(x.target)
     t = t or now()
+    from soc import protect
+    why = None
+    if k in ("blk", "waf", "rate") and protect.ip_protected(tg):
+        why = f"IP {tg} is on the protected list"
+    elif k in ("iso", "quar", "seg") and protect.host_protected(tg):
+        why = f"host {tg} is on the protected list"
+    elif k in ("cred", "sess", "mfa") and protect.account_protected(tg):
+        why = f"account {tg} is on the protected list"
+    if why:  # never act on protected targets, whether automatic, approved or manual
+        x.status, x.auto_at = "Rejected", None
+        x.save(update_fields=["status", "auto_at"])
+        if i:
+            tl(i, "act", f"Response {x.code} not executed: {why}. Decide and act manually.", by, t)
+        aud(f"Response {x.code} refused: {why}", t, target=tg)
+        return False
     if k == "blk":
         if not is_bl(tg):
             BlockedIP.objects.create(ip=tg, reason=f"Response {x.code}", t=t)
@@ -629,6 +649,7 @@ def exec_act(x, by, t=None, backfill=False):
         if pf:
             done_task(i, pf)
     aud(f"Response {x.code} executed ({by}): {x.title} → {tg}", t, target=tg)
+    return True
 
 
 ATTACK_HOST_EVS = ["malware_detect", "file_encrypt", "shadow_del", "arp_spoof", "cred_intercept", "log_cleared", "audit_off", "av_disabled"]

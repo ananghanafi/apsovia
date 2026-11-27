@@ -49,3 +49,6 @@ Desktop.ini
 *.enc
 *.check
 backups/
+
+# Playwright login session for docs/integrasi (contains a session cookie)
+docs/integrasi/.auth/

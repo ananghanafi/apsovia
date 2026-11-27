@@ -447,7 +447,7 @@ def _inc_detail(i):
         t = i.closed - i.created
         res_sla = {"ok": t <= dues["st"], "txt": E.fm(t)}
     return {"i": i, "cl": cl, "stz": [{"name": s, "k": k, "dn": k < i.stage, "cur": k == i.stage} for k, s in enumerate(C.IST)],
-            "next": C.IST[i.stage + 1] if i.stage < 5 else None, "owners": C.OWN, "sevn": C.SEVN, "dues": dues,
+            "next": C.IST[i.stage + 1] if i.stage < 5 else None, "owners": owner_choices() + ([i.owner] if i.owner not in owner_choices() else []), "sevn": C.SEVN, "dues": dues,
             "resp_sla": resp_sla, "res_sla": res_sla, "dur": E.fm(i.closed - i.created) if cl and i.closed else None,
             "r_lim": E.fmin(d[0]), "s_lim": E.fmin(d[1]), "dn": dn, "nt": len(tasks), "pct": pct,
             "timeline": i.timeline.all()[:40], "phases": phases, "assets": assets, "iocs": iocs,
@@ -751,7 +751,8 @@ def vuln(request):
 
 # ====================================================================== intel
 def intel(request):
-    return page(request, "intel", res=request.session.get("ioc"), q=request.session.get("iocq", ""),
+    from soc import protect
+    return page(request, "intel", res=request.session.get("ioc"), q=request.session.get("iocq", ""), prot=protect.get(),
                 bl=BlockedIP.objects.all(), feed=IOCFeed.objects.all())
 
 
@@ -984,6 +985,23 @@ def tick(request):
 
 
 # ====================================================================== actions
+# No connector to real devices exists yet: device actions only change APSOVIA's records.
+CONNECTED = {"firewall": False, "EDR": False, "directory (AD/Entra ID)": False, "patch system": False, "DLP tool / KMS": False}
+
+
+def local_only(msg, device):
+    if CONNECTED.get(device):
+        return msg
+    return f"{msg}. Recorded in APSOVIA only: no {device} connector yet, so apply it on the {device} too"
+
+
+def owner_choices():
+    """'Unassigned' + active APSOVIA accounts that may handle incidents (Alert write access)."""
+    from django.contrib.auth.models import User
+    names = [u.username for u in User.objects.filter(is_active=True).order_by("username") if rbac.can_write(u, "Alert")]
+    return [C.OWN[0]] + names
+
+
 class Msg(Exception):
     pass
 
@@ -1038,21 +1056,23 @@ def a_ast(r, d):
 def a_blk(r, d):
     a = _alert(d)
     ok, m = E.add_bl(a.ip, a.title)
-    return m
-
+    return local_only(m, "firewall") if ok else m
 
 def a_iso(r, d):
+    from soc import protect
     a = _alert(d)
+    if protect.host_protected(a.asset):
+        raise Msg(f"{a.asset} is on the protected list and cannot be isolated from APSOVIA")
     a.status = "Containment"
     a.save(update_fields=["status"])
     Host.objects.filter(name=a.asset).update(isolated=True)
     E.aud(f"Isolate host {a.asset} ({a.code})")
-    return f"Host {a.asset} isolated"
+    return local_only(f"Host {a.asset} marked isolated", "EDR")
 
 
 def a_case(r, d):
     a = _alert(d)
-    i = E.new_inc(a.title, a.severity, owner=C.ME, ack=timezone.now(), assets=[a.asset], iocs=[{"t": "IP", "v": a.ip}], tech=[a.technique])
+    i = E.new_inc(a.title, a.severity, owner=r.user.username, ack=timezone.now(), assets=[a.asset], iocs=[{"t": "IP", "v": a.ip}], tech=[a.technique])
     a.status, a.incident = "Investigation", i
     a.save(update_fields=["status", "incident"])
     E.link_ra(a)
@@ -1072,8 +1092,7 @@ def a_look(r, d):
 
 def a_blkip(r, d):
     ok, m = E.add_bl(d["a"], "High-reputation IOC")
-    return m
-
+    return local_only(m, "firewall") if ok else m
 
 def a_unb(r, d):
     BlockedIP.objects.filter(ip=d["a"]).delete()
@@ -1088,7 +1107,7 @@ def a_patch(r, d):
             c.patched_at = timezone.now()
         c.save()
         E.aud(c.cve + (" patching in progress" if c.status == 1 else " patched") + f" on {c.asset}")
-
+    return local_only(f"{c.cve}: " + Vulnerability.STATUS[c.status], "patch system")
 
 def a_scan(r, d):
     if not settings.DEMO_MODE:
@@ -1115,31 +1134,31 @@ def a_mfa(r, d):
     u.mfa = "Authenticator"
     u.save()
     E.aud(f"MFA enabled for {u.name}")
-    return f"MFA enabled for {u.name}"
-
+    return local_only(f"MFA enabled for {u.name}", "directory (AD/Entra ID)")
 
 def a_revoke(r, d):
     u = SocUser.objects.get(uid=d["a"])
     E.aud(f"Excess privileges revoked from {u.name}: {', '.join(u.excess)}")
     u.excess = []
     u.save()
-    return "Excess privileges revoked"
-
+    return local_only("Excess privileges revoked", "directory (AD/Entra ID)")
 
 def a_susp(r, d):
     u = SocUser.objects.get(uid=d["a"])
+    from soc import protect
+    if u.status == "Active" and protect.account_protected(u.name):
+        raise Msg(f"{u.name} is on the protected list and cannot be suspended from APSOVIA")
     u.status = "Suspended" if u.status == "Active" else "Active"
     u.save()
     if u.status != "Active":
         UserSession.objects.filter(user=u).delete()
     E.aud(f"Account {u.name} is now {u.status.lower()}")
-
+    return local_only(f"{u.name} is now {u.status.lower()}", "directory (AD/Entra ID)")
 
 def a_term(r, d):
     UserSession.objects.filter(code=d["a"]).delete()
     E.aud(f"Session {d['a']} ended")
-    return "Session terminated"
-
+    return local_only("Session terminated", "directory (AD/Entra ID)")
 
 def a_pol(r, d):
     z = Setting.get("zt", {})
@@ -1162,14 +1181,14 @@ def a_fwt(r, d):
     x.enabled = not x.enabled
     x.save()
     E.aud(f"Firewall rule '{x.name}' " + ("enabled" if x.enabled else "disabled"))
-
+    return local_only(f"Rule '{x.name}' " + ("enabled" if x.enabled else "disabled"), "firewall")
 
 def a_ips(r, d):
     s = IpsSignature.objects.get(pk=int(d["a"]))
     s.action = {"Block": "Alert", "Alert": "Off", "Off": "Block"}[s.action]
     s.save()
     E.aud(f"Signature IPS '{s.name}' → {s.action}")
-
+    return local_only(f"Signature '{s.name}' set to {s.action}", "firewall")
 
 def a_ddon(r, d):
     if not settings.DEMO_MODE:
@@ -1201,21 +1220,21 @@ def a_dlpa(r, d):
     p.action = DA[(DA.index(p.action) + 1) % 4]
     p.save()
     E.aud(f"DLP policy '{p.name}' → {p.action}")
-
+    return local_only(f"Policy '{p.name}' set to {p.action}", "DLP tool / KMS")
 
 def a_dlpt(r, d):
     p = DlpPolicy.objects.get(pk=int(d["a"]))
     p.enabled = not p.enabled
     p.save()
     E.aud(f"DLP policy '{p.name}' " + ("active" if p.enabled else "disabled"))
-
+    return local_only(f"Policy '{p.name}' " + ("enabled" if p.enabled else "disabled"), "DLP tool / KMS")
 
 def a_rot(r, d):
     e = EncryptedAsset.objects.get(pk=int(d["a"]))
     e.rotated_at = timezone.now()
     e.save()
     E.aud(f"Rotate key {e.key}")
-    return f"Key {e.key} rotated"
+    return local_only(f"Key {e.key} rotation recorded", "DLP tool / KMS")
 
 
 def a_dlpscan(r, d):
@@ -1241,9 +1260,9 @@ def a_iack(r, d):
     i = _inc(d)
     i.ack = timezone.now()
     if i.owner == C.OWN[0]:
-        i.owner = C.ME
+        i.owner = r.user.username
     i.save()
-    E.tl(i, "act", "Incident acknowledged and taken over", C.ME)
+    E.tl(i, "act", f"Incident acknowledged and taken over by {r.user.username}", r.user.username)
     E.aud(f"{i.code} acknowledged")
 
 
@@ -1268,22 +1287,28 @@ def a_iadv(r, d):
 
 
 def a_iesc(r, d):
+    from soc import notify
     i = _inc(d)
     rk = C.SEVR[i.sev]
     if rk >= 3:
         raise Msg("Severity is already at maximum")
-    i.sev = C.SEVN[rk + 1]
+    old, i.sev = i.sev, C.SEVN[rk + 1]
     i.save()
-    E.tl(i, "sla", f"Incident escalated to {i.sev}. CISO and management notified. SLA recalculated.", C.ME)
-    E.aud(f"{i.code} escalated to {i.sev}")
-
+    n, why = notify.incident_message(i, "escalation", r.user.username)
+    sent = f"escalation email queued to {', '.join(n.recipients)}" if n else f"no email sent ({why})"
+    E.tl(i, "sla", f"Incident escalated from {old} to {i.sev} by {r.user.username}; SLA recalculated; {sent}.", r.user.username)
+    E.aud(f"{i.code} escalated to {i.sev}; {sent}", target=i.code)
+    return f"Escalated to {i.sev}; {sent}"
 
 def a_icomm(r, d):
+    from soc import notify
     i = _inc(d)
-    E.tl(i, "comms", f"Update sent to management: phase {C.IST[i.stage]}, impact {i.impact.get('s')} systems ({i.impact.get('d')}).", C.ME)
-    E.aud(f"Management update {i.code}")
-    return "Update sent to management"
-
+    n, why = notify.incident_message(i, "mgmt_update", r.user.username)
+    sent = f"update email queued to {', '.join(n.recipients)}" if n else f"no email sent ({why})"
+    E.tl(i, "comms", f"Management update by {r.user.username}: phase {C.IST[i.stage]}, impact {i.impact.get('s')} systems "
+                     f"({i.impact.get('d')}); {sent}.", r.user.username)
+    E.aud(f"Management update {i.code}; {sent}", target=i.code)
+    return f"Management update: {sent}"
 
 def a_inote(r, d):
     i = _inc(d)
@@ -1310,41 +1335,49 @@ def a_iblk(r, d):
     if o["t"] == "IP":
         ok, m = E.add_bl(o["v"], f"Incident {i.code}")
         if ok:
-            E.tl(i, "act", f"IP {o['v']} blocked at the firewall", C.ME)
+            E.tl(i, "act", f"IP {o['v']} added to the APSOVIA blocklist by {r.user.username} (firewall not connected yet)", r.user.username)
             E.done_task(i, "Block IOC")
-        return m
+        return local_only(m, "firewall") if ok else m
 
 
 def a_iblkall(r, d):
     i = _inc(d)
     c = 0
+    skipped = []
     for o in i.iocs:
         if o["t"] == "IP" and not E.is_bl(o["v"]):
-            BlockedIP.objects.create(ip=o["v"], reason=f"Incident {i.code}")
-            c += 1
-    E.tl(i, "act", f"{c} IOC IP blocked at the firewall", C.ME)
+            ok, _ = E.add_bl(o["v"], f"Incident {i.code}", quiet=True)
+            if ok:
+                c += 1
+            else:
+                skipped.append(o["v"])
+    E.tl(i, "act", f"{c} IOC IP added to the APSOVIA blocklist by {r.user.username} (firewall not connected yet)"
+                   + (f"; protected, not blocked: {', '.join(skipped)}" if skipped else ""), r.user.username)
     E.done_task(i, "Block IOC")
     E.aud(f"{i.code}: block IOC ({c})")
-    return f"{c} IP blocked"
+    return local_only(f"{c} IP blocked" + (f" ({len(skipped)} protected IP skipped)" if skipped else ""), "firewall")
 
 
 def a_iiso(r, d):
     i = _inc(d)
     h = i.assets[int(d["a"])]
+    from soc import protect
+    if protect.host_protected(h):
+        raise Msg(f"{h} is on the protected list and cannot be isolated from APSOVIA")
     e = Host.objects.filter(name=h).update(isolated=True)
-    E.tl(i, "act", f"Asset {h} isolated from the network" + (" (host isolation)" if e else " (simulated)"), C.ME)
+    E.tl(i, "act", f"Asset {h} marked isolated in APSOVIA by {r.user.username} (EDR not connected yet: isolate it in the EDR too)", r.user.username)
     E.done_task(i, "Isolate")
     E.aud(f"{i.code}: isolation {h}")
-    return f"{h} isolated"
+    return local_only(f"{h} marked isolated", "EDR")
 
 
 def a_icred(r, d):
     i = _inc(d)
-    E.tl(i, "act", "Related credentials reset and active sessions revoked (simulated)", C.ME)
+    E.tl(i, "act", f"Recorded by {r.user.username}: related credentials were reset and sessions revoked manually in the "
+                   f"directory (APSOVIA has no AD/Entra ID connector yet).", r.user.username)
     E.done_task(i, "Revoke session")
-    E.aud(f"{i.code}: credential reset")
-    return "Credentials reset"
-
+    E.aud(f"{i.code}: manual credential reset recorded", target=i.code)
+    return "Manual credential reset recorded (APSOVIA cannot reset passwords in the directory yet)"
 
 def a_ipir(r, d):
     i = _inc(d)
@@ -1361,11 +1394,11 @@ def a_ipir(r, d):
 
 def a_iown(r, d):
     i = _inc(d)
-    if d["v"] not in C.OWN:
-        raise Msg("Unknown owner")
+    if d["v"] not in owner_choices():
+        raise Msg("Choose an active APSOVIA account (Admin or Analyst) as owner")
     i.owner = d["v"]
     i.save()
-    E.tl(i, "act", f"Owner changed to {i.owner}", C.ME)
+    E.tl(i, "act", f"Owner changed to {i.owner}", r.user.username)
     E.aud(f"{i.code} Owner → {i.owner}")
 
 
@@ -1442,8 +1475,13 @@ def a_rej(r, d):
 
 def a_exe(r, d):
     x = _ra(d)
-    if x.status in ("Recommended", "Approved"):
-        E.exec_act(x, "Analyst")
+    if x.status not in ("Recommended", "Approved"):
+        raise Msg(f"{x.code} cannot be executed while it is '{x.status}'")
+    if E.exec_act(x, r.user.username) is False:
+        return f"{x.code} not executed: its target is on the protected list"
+    dev = {"blk": "firewall", "waf": "firewall", "rate": "firewall", "seg": "firewall", "iso": "EDR", "quar": "EDR",
+           "cred": "directory (AD/Entra ID)", "sess": "directory (AD/Entra ID)", "mfa": "directory (AD/Entra ID)"}.get(x.key)
+    return local_only(f"{x.code} executed", dev) if dev else f"{x.code} executed"
 
 
 def a_cancel(r, d):
@@ -1627,6 +1665,17 @@ def a_acct_new(r, d):
     r.session["new_acct"] = {"u": name, "pw": pw, "why": f"New {role} account"}
     E.aud(f"{r.user.username}: created account {name} ({role})", target=name)
     return f"Account {name} created"
+
+
+def a_prot_save(r, d):
+    from soc import protect
+    val, errors = protect.parse(d.get("pips"), d.get("phosts"), d.get("paccts"))
+    if errors:
+        raise Msg("; ".join(errors[:3]))
+    Setting.put(protect.KEY, val)
+    E.aud(f"Protected list updated: {len(val['ips'])} IP/range, {len(val['hosts'])} host, {len(val['accounts'])} account",
+          target="protected list")
+    return "Protected list saved"
 
 
 def a_sim_toggle(r, d):

@@ -219,6 +219,8 @@ EMAIL_USE_TLS = os.getenv('EMAIL_USE_TLS', '1') == '1'
 EMAIL_USE_SSL = os.getenv('EMAIL_USE_SSL', '0') == '1'
 EMAIL_TIMEOUT = int(os.getenv('EMAIL_TIMEOUT', '15'))
 DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', EMAIL_HOST_USER or 'apsovia@localhost')
+# Comma-separated recipients of escalation and management-update emails (Escalate / Update management buttons).
+NOTIFY_ESCALATION_EMAILS = os.getenv('NOTIFY_ESCALATION_EMAILS', '')
 # Comma-separated recipients of Critical incident emails.
 NOTIFY_CRITICAL_EMAILS = os.getenv('NOTIFY_CRITICAL_EMAILS', '')
 # Base URL used for the "Open the incident" link in emails.

@@ -68,6 +68,42 @@ def critical_incident(incident, alert):
     return n if created else None
 
 
+# ------------------------------------------------------------------ escalation / management update (manual, by an analyst)
+def incident_message(incident, kind, actor):
+    """Queue an escalation or management-update email for this incident.
+
+    Returns (NotificationLog, "") or (None, reason). Only incidents built from real (ingested) data are
+    emailed, so demo incidents never reach a real mailbox."""
+    to = [x.strip() for x in settings.NOTIFY_ESCALATION_EMAILS.split(",") if x.strip()]
+    if not to:
+        return None, "NOTIFY_ESCALATION_EMAILS is empty"
+    if incident.origin != "ingested":
+        return None, "incident built from simulated/demo data"
+    from soc import catalog as Cat
+    now = timezone.now()
+    alert = incident.alerts.order_by("-t").first()
+    f = incident_facts(incident, alert) if alert else None
+    link = f"{settings.APSOVIA_BASE_URL.rstrip('/')}/cases/?i={incident.code}#idet"
+    head = {"escalation": f"[APSOVIA] ESCALATION — {incident.code} raised to {incident.sev}: {incident.title}",
+            "mgmt_update": f"[APSOVIA] Incident update — {incident.code}: {incident.title}"}[kind][:255]
+    lead = {"escalation": f"{actor} escalated incident {incident.code} to {incident.sev}. Management attention is requested.",
+            "mgmt_update": f"{actor} sent a status update for incident {incident.code}."}[kind]
+    body = "\n".join([
+        f"{'INCIDENT ESCALATION' if kind == 'escalation' else 'INCIDENT STATUS UPDATE'}", SENDER, "", lead, "",
+        "Incident",
+        f"Incident ID: {incident.code}", f"Title: {incident.title}", f"Severity: {incident.sev}",
+        f"Phase: {Cat.IST[incident.stage]}", f"Owner: {incident.owner}",
+        f"Opened: {_local(incident.created)}", f"Acknowledged: {_local(incident.ack) if incident.ack else 'not yet'}",
+        f"Affected assets: {', '.join(incident.assets) or '—'}",
+        f"Impact: {incident.impact.get('d', '—')} ({incident.impact.get('s', '—')} systems)", "",
+    ] + ([f"Latest alert: {alert.code} — {f['Threat Description']}", f"Source IP: {f['Source IP']}", ""] if f else []) + [
+        f"Open the incident in APSOVIA: {link}", "",
+        f"Sent by APSOVIA on behalf of {actor}. Do not reply."])
+    n = NotificationLog.objects.create(dedup_key=f"email:{kind}:{incident.code}:{now.isoformat()}", channel="email", kind=kind,
+                                       incident=incident, alert=alert, recipients=to, subject=head, body=body)
+    return n, ""
+
+
 # ------------------------------------------------------------------ content (from PostgreSQL)
 def _local(t):
     return timezone.localtime(t).strftime("%Y-%m-%d %H:%M:%S %Z") if t else "—"
