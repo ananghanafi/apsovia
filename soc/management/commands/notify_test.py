@@ -29,11 +29,13 @@ class Command(BaseCommand):
             subject="[APSOVIA] SMTP test (not a security alert)",
             body=("This is a test message from APSOVIA to confirm that email delivery works.\n"
                   "It is NOT a security alert. Critical alerts are only sent for real detected incidents.\n\n"
-                  f"Sent at {timezone.localtime(now):%Y-%m-%d %H:%M:%S %Z} via {settings.EMAIL_HOST or '(no SMTP host)'}."),
+                  f"Sent at {timezone.localtime(now):%Y-%m-%d %H:%M:%S %Z} via "
+                  f"{'Blast Gateway' if settings.NOTIFY_TRANSPORT == 'blast' else settings.EMAIL_HOST or '(no SMTP host)'}."),
             status="sending")
         ok = notify.deliver(n)
         n.refresh_from_db()
         if ok:
-            self.stdout.write(self.style.SUCCESS(f"Sent to {', '.join(rcpt)}"))
+            ids = ", ".join(f"{k} → {v.get('id') or 'accepted'}" for k, v in n.delivery.items())
+            self.stdout.write(self.style.SUCCESS(f"Accepted for delivery: {ids}"))
         else:
             raise CommandError(f"Not sent: {n.errors[-1][1]}")

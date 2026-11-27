@@ -145,3 +145,13 @@ APSOVIA emails `NOTIFY_CRITICAL_EMAILS` when the detection engine confirms a **C
 - **Delivery.** A delivery thread inside `run_engine` sends emails outside the detection loop. Rows are claimed with `SELECT … FOR UPDATE SKIP LOCKED`. A failed attempt is retried after 1, 5, 15 and 60 minutes; after the 5th failure the email is marked `failed`. History, status, attempts, timestamps and every error are stored in `NotificationLog` and shown at **Audit Log → Email notification history** (`/audit/notifications/`).
 - **Timing.** This is near-real-time, not instant push. The engine checks for new events every second and the delivery thread checks its queue every second, so an email normally leaves about 1–2 s after the triggering event is stored. Arrival after that depends on the SMTP server.
 - **Setup.** Set `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS` and `DEFAULT_FROM_EMAIL` in `.env`; for Gmail, use smtp.gmail.com:587 with an App Password. Then run `python manage.py notify_test`. It sends a test email clearly labelled as an SMTP test, not an alert, and records it in the history.
+
+### Email transport: Blast Gateway
+
+Set `NOTIFY_TRANSPORT=blast` together with `BLAST_BASE_URL`, `BLAST_APP_UUID`, `BLAST_CLIENT_KEY` and `BLAST_SECRET_TOKEN` in `.env`.
+
+- **One request per recipient.** Each recipient gets its own `POST /api/v1/notify/email-external`, and the result is recorded per recipient. A retry sends only to the recipients that failed, so no recipient ever receives an email twice.
+- **Sender.** The gateway decides the sender address. APSOVIA identifies itself in the email body as "APSOVIA Security Operations Center".
+- **TLS.** Certificates are always verified. Python builds from python.org on macOS ship without a CA bundle, so APSOVIA uses `NOTIFY_CA_BUNDLE`, `SSL_CERT_FILE`, certifi or the system bundle (`/etc/ssl/cert.pem`).
+- **Registered IP.** The server's IP must be registered with the gateway admin.
+- **Tests.** Tests never contact a real mail service: `NOTIFY_TRANSPORT` is forced to a local backend during `manage.py test`.

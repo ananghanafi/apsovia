@@ -486,6 +486,10 @@ class NotificationLog(models.Model):
     last_attempt = models.DateTimeField(null=True, blank=True)
     sent_at = models.DateTimeField(null=True, blank=True)
     errors = models.JSONField(default=list)  # [[iso time, message], ...]
+    delivery = models.JSONField(default=dict)  # per recipient: {"status": "queued"/"failed", "id": provider id, "t": time}
+
+    def per_recipient(self):
+        return [(r, (self.delivery or {}).get(r, {}).get("status", "not tried")) for r in self.recipients]
 
     class Meta:
         ordering = ["-created"]

@@ -898,7 +898,7 @@ def notifications_log(request):
     pg = Paginator(qs, 50).get_page(request.GET.get("page"))
     from soc import notify
     return page(request, "audit", tpl="notifications", pg=pg, st=st, statuses=NotificationLog.STATUSES,
-                smtp=bool(settings.EMAIL_HOST), rcpt=notify.recipients())
+                smtp=bool(settings.EMAIL_HOST), rcpt=notify.recipients(), transport=settings.NOTIFY_TRANSPORT)
 
 
 def audit_export(request):

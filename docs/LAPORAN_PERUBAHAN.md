@@ -2,7 +2,7 @@
 
 **Tanggal:** 26 November 2026
 **Cakupan:** semua perubahan setelah konsol SOC selesai dibangun ulang dengan Django + PostgreSQL.
-**Status uji:** 78 tes otomatis lulus (`python manage.py test soc`), termasuk uji browser.
+**Status uji:** 79 tes otomatis lulus (`python manage.py test soc`), termasuk uji browser.
 
 **Pembaruan terbaru:** bagian 11, yaitu perbaikan nomor 1–4 dari screening ketiga dan penghapusan backup lama yang tidak terenkripsi.
 
@@ -266,6 +266,20 @@ Dicek dengan screenshot dalam tiga keadaan: desktop lebar, desktop ciut, dan mob
 **Status saat ini:** 0 email terkirim, dan itu memang benar karena 0 event asli. Email baru akan terkirim setelah (1) jalur ingest log asli dibangun dan (2) SMTP dikonfigurasi di `.env`.
 
 **Catatan audit:** untuk alert **High** (bukan Critical), mesin masih memutuskan secara **acak (50%)** apakah membuat incident baru. Ini sisa perilaku demo. Tidak memengaruhi email Critical, tapi harus dibuat deterministik sebelum data asli masuk.
+
+---
+
+## 16. Pengiriman email lewat Blast Gateway
+
+- **Transport baru `blast`.** Email dikirim lewat API Blast Gateway (`/api/v1/notify/email-external`). Kredensial disimpan di `.env`, yang tidak masuk Git dan hanya bisa dibaca pemiliknya.
+- **Penerima:** `aliapatriciaaa@gmail.com` dan `fachrizal@wikagedung.id`.
+- **Satu request untuk setiap penerima**, dengan status yang dicatat per penerima. Kalau satu penerima gagal, hanya penerima itu yang dicoba ulang, sehingga tidak ada penerima yang menerima email ganda.
+- **Identitas pengirim:** isi email menampilkan "APSOVIA Security Operations Center". Alamat pengirimnya ditentukan oleh gateway.
+- **Masalah yang ditemukan:** verifikasi TLS gagal karena Python dari python.org di macOS tidak membawa daftar CA. Sertifikat gateway sendiri sah (Sectigo/USERTrust). Perbaikannya: APSOVIA memakai daftar CA sistem, dan **verifikasi sertifikat tetap wajib**, tidak dimatikan.
+- **Uji sungguhan:** satu email tes berlabel *"SMTP test (not a security alert)"* dikirim **hanya ke aliapatriciaaa@gmail.com**. Gateway menerimanya (HTTP 202, ID `01a21b2d-908f-72e5-b54e-3d70a33ae22f`) dan mencatatnya **sent** pada 27 Nov 2026 11:05 WIB. IP laptop ini sudah diizinkan gateway.
+- **Pengaman tes:** semua tes otomatis dipaksa memakai transport lokal, sehingga tidak pernah mengirim email sungguhan. Perilaku Blast diuji dengan respons gateway palsu, termasuk kegagalan sebagian dan percobaan ulang.
+
+**Catatan keamanan:** client key dan secret token gateway sempat tertulis di percakapan. Sebaiknya minta admin Blast Gateway menggantinya sebelum dipakai untuk produksi, lalu perbarui `.env`.
 
 ---
 

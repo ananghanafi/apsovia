@@ -188,3 +188,19 @@ DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', EMAIL_HOST_USER or 'apsovia
 NOTIFY_CRITICAL_EMAILS = os.getenv('NOTIFY_CRITICAL_EMAILS', '')
 # Base URL used for the "Open the incident" link in emails.
 APSOVIA_BASE_URL = os.getenv('APSOVIA_BASE_URL', 'http://localhost:8080')
+
+# Transport for Critical notifications: "blast" (Blast Gateway HTTP API) or "smtp" (settings above).
+NOTIFY_TRANSPORT = os.getenv('NOTIFY_TRANSPORT', 'smtp')
+BLAST_BASE_URL = os.getenv('BLAST_BASE_URL', '')
+BLAST_APP_UUID = os.getenv('BLAST_APP_UUID', '')
+BLAST_CLIENT_KEY = os.getenv('BLAST_CLIENT_KEY', '')
+BLAST_SECRET_TOKEN = os.getenv('BLAST_SECRET_TOKEN', '')
+# Optional CA bundle for verifying HTTPS to the gateway (certificates are always verified).
+NOTIFY_CA_BUNDLE = os.getenv('NOTIFY_CA_BUNDLE', '')
+
+# Tests must never reach a real mail service.
+import sys as _sys  # noqa: E402
+if len(_sys.argv) > 1 and _sys.argv[1] == "test":
+    NOTIFY_TRANSPORT = "smtp"
+    EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+    BLAST_BASE_URL = BLAST_CLIENT_KEY = BLAST_SECRET_TOKEN = ""

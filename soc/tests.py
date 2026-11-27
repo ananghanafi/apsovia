@@ -1029,7 +1029,7 @@ class CriticalEmailTests(TestCase):
         self.client.post("/api/act/", json.dumps({"k": "inew", "v": "Critical"}), content_type="application/json")
         self.assertEqual(self.logs().count(), 0)
 
-    @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend", EMAIL_HOST="smtp.test",
+    @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend", EMAIL_HOST="smtp.test", NOTIFY_TRANSPORT="smtp",
                        NOTIFY_CRITICAL_EMAILS="aliapatriciaaa@gmail.com", DEFAULT_FROM_EMAIL="apsovia@test")
     def test_delivery_records_sent(self):
         from django.core import mail
@@ -1046,7 +1046,7 @@ class CriticalEmailTests(TestCase):
         self.assertIn("text/html", [t for _, t in m.alternatives])
         self.assertEqual(notify.deliver_due(), 0)  # never sent twice
 
-    @override_settings(EMAIL_HOST="", NOTIFY_CRITICAL_EMAILS="aliapatriciaaa@gmail.com")
+    @override_settings(EMAIL_HOST="", NOTIFY_TRANSPORT="smtp", NOTIFY_CRITICAL_EMAILS="aliapatriciaaa@gmail.com")
     def test_failure_is_logged_retried_then_final(self):
         from django.utils import timezone
         from soc import notify
@@ -1066,3 +1066,48 @@ class CriticalEmailTests(TestCase):
         r = self.client.get("/audit/notifications/")
         self.assertContains(r, "Email Notification History")
         self.assertContains(r, self.logs().get().incident.code)
+
+
+    @override_settings(NOTIFY_TRANSPORT="blast", BLAST_BASE_URL="https://gw.test", BLAST_APP_UUID="56",
+                       BLAST_CLIENT_KEY="k", BLAST_SECRET_TOKEN="t",
+                       NOTIFY_CRITICAL_EMAILS="aliapatriciaaa@gmail.com,fachrizal@wikagedung.id")
+    def test_blast_gateway_one_request_per_recipient_and_partial_retry(self):
+        import io
+        from unittest import mock
+        from django.utils import timezone
+        from soc import notify
+        sent = []
+
+        class Resp(io.BytesIO):
+            status = 202
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        def fake(req, timeout=0, context=None):
+            assert context is not None and context.verify_mode.name == "CERT_REQUIRED"
+            import json as j
+            body = j.loads(req.data)
+            sent.append((req.full_url, req.headers.get("X-client-key"), body))
+            if body["email"].endswith("wikagedung.id") and len(sent) == 2:
+                import urllib.error
+                raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", {}, io.BytesIO(b'{"message":"IP not allowed"}'))
+            return Resp(b'{"status":"success","message":"Email queued for delivery","data":{"notification_id":"n-%d"}}' % len(sent))
+
+        self.attack()
+        with mock.patch("urllib.request.urlopen", fake):
+            self.assertFalse(notify.deliver_due())  # first attempt: one recipient refused
+            n = self.logs().get()
+            self.assertEqual(n.status, "pending")
+            self.assertEqual(n.delivery["aliapatriciaaa@gmail.com"]["status"], "queued")
+            self.assertIn("IP not allowed", n.errors[-1][1])
+            type(n).objects.filter(pk=n.pk).update(next_attempt=timezone.now())
+            self.assertEqual(notify.deliver_due(), 1)  # retry only the failed recipient
+        n.refresh_from_db()
+        self.assertEqual(n.status, "sent")
+        self.assertEqual([b["email"] for _, _, b in sent],
+                         ["aliapatriciaaa@gmail.com", "fachrizal@wikagedung.id", "fachrizal@wikagedung.id"])
+        url, key, body = sent[0]
+        self.assertEqual(url, "https://gw.test/api/v1/notify/email-external")
+        self.assertEqual((key, body["app_uuid"]), ("k", "56"))
+        self.assertTrue(body["title"].startswith("[APSOVIA] CRITICAL SECURITY ALERT — "))
+        self.assertIn("APSOVIA Security Operations Center", body["content"])
