@@ -58,6 +58,9 @@ def account(request):
             if pw_form.is_valid():
                 pw_form.save()
                 update_session_auth_hash(request, u)
+                if p.must_change_password:
+                    p.must_change_password = False
+                    p.save(update_fields=["must_change_password"])
                 n = end_sessions(user=u, keep=s.session_key)
                 aud(f"Password changed: {u.username} ({n} other session{'s' if n != 1 else ''} signed out)")
                 msg = "Password changed. Your other sessions were signed out."
@@ -77,7 +80,8 @@ def account(request):
         if msg or err:
             s["acct_flash"] = {"msg": msg, "err": err}
         if a != "password" or pw_form.is_bound is False:
-            return redirect(request.path + ("?setup=1" if request.GET.get("setup") else ""))
+            q = "?setup=1" if request.GET.get("setup") else ("?change=1" if p.must_change_password else "")
+            return redirect(request.path + q)
     flash = s.pop("acct_flash", None) or {}
     setup = s.get("mfa_setup")
     qr = ""
@@ -86,6 +90,6 @@ def account(request):
         qr = segno.make(mfa.uri(setup, u.username), error="m").svg_inline(scale=6, border=4, omitsize=True, dark="#000000", light="#FFFFFF")
     return page(request, "account", prof=p, setup=setup, setup_key=mfa.pretty(setup) if setup else "", qr=qr,
                 setup_uri=mfa.uri(setup, u.username) if setup else "", codes=s.pop("show_codes", None),
-                required=mfa_required(u), force=bool(request.GET.get("setup")) and not p.mfa_enabled,
+                required=mfa_required(u), force=bool(request.GET.get("setup")) and not p.mfa_enabled, must_change=p.must_change_password,
                 pw_form=pw_form, msg=msg or flash.get("msg"), err=err or flash.get("err"),
                 sessions=active_sessions().filter(user=u), current=s.session_key)

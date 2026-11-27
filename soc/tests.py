@@ -41,6 +41,12 @@ class SocTests(TestCase):
         for p in PAGES:
             self.assertEqual(self.client.get(p).status_code, 200, p)
 
+    def test_alert_status_and_scan_schedule_reject_unknown_values(self):
+        code = Alert.objects.first().code
+        self.assertEqual(self.act(k="ast", a=code, v="Bogus").get("flash"), "Unknown status")
+        self.assertEqual(self.act(k="scs", v="whenever").get("flash"), "Unknown schedule")
+        self.assertTrue(self.act(k="ast", a=code, v="Resolved")["ok"])
+
     def test_seed_creates_engine_alerts(self):
         self.assertTrue(Alert.objects.filter(rule__startswith="R-10").exists())
         self.assertEqual(Incident.objects.count(), 5)
@@ -384,6 +390,19 @@ class MfaIamTests(TestCase):
             r = self.client.post("/login/verify/", {"mode": "backup", "backup_code": plain[0]})
             self.assertEqual(r.status_code == 302, expect_ok)
 
+    def test_backup_codes_have_enough_entropy_and_legacy_codes_still_work(self):
+        from soc import mfa
+        plain, hashed = mfa.new_backup_codes()
+        self.assertTrue(all(len(c.replace("-", "")) >= 16 for c in plain))  # >= 64 bits
+        self.assertEqual(len(set(plain)), len(plain))
+        self.assertEqual(mfa.use_backup_code(hashed, plain[0]), hashed[1:])
+        legacy = [mfa._h("ab12-cd34")]  # codes issued before the length change
+        self.assertEqual(mfa.use_backup_code(legacy, "AB12-CD34"), [])
+
+    def test_lockout_cache_is_not_culled_after_a_few_hundred_entries(self):
+        from django.conf import settings
+        self.assertGreaterEqual(settings.CACHES["default"]["OPTIONS"]["MAX_ENTRIES"], 100000)
+
     def test_policy_forces_enrolment(self):
         from soc.models import Setting
         Setting.put("zt", {"mfaAll": True})
@@ -419,6 +438,31 @@ class MfaIamTests(TestCase):
         self.act(k="acct_mfareset", a=self.an.pk)
         self.an.soc.refresh_from_db()
         self.assertFalse(self.an.soc.mfa_enabled)
+
+    def test_temporary_password_must_be_changed_before_anything_else(self):
+        from django.test import Client
+        self.client.force_login(self.adm)
+        self.assertTrue(self.act(k="acct_new", nu="temp1", nr="Engineer").json()["ok"])
+        pw = self.client.session["new_acct"]["pw"]
+        from django.contrib.auth.models import User
+        self.assertTrue(User.objects.get(username="temp1").soc.must_change_password)
+        c = Client()
+        r = c.post("/login/", {"username": "temp1", "password": pw})
+        self.assertRedirects(r, "/account/?change=1", fetch_redirect_response=False)
+        self.assertRedirects(c.get("/alerts/"), "/account/?change=1", fetch_redirect_response=False)
+        self.assertEqual(c.post("/api/act/", json.dumps({"k": "nread"}), content_type="application/json").status_code, 403)
+        self.assertContains(c.get("/account/?change=1"), "Choose a new password")
+        c.post("/account/", {"a": "password", "old_password": pw, "new_password1": "Fresh-pass-987!", "new_password2": "Fresh-pass-987!"})
+        self.assertFalse(User.objects.get(username="temp1").soc.must_change_password)
+        self.assertNotEqual(c.get("/account/").status_code, 302)
+        r = c.get("/alerts/")
+        self.assertFalse(r.status_code == 302 and "change=1" in r["Location"])
+
+    def test_admin_password_reset_also_forces_a_change(self):
+        self.client.force_login(self.adm)
+        self.act(k="acct_pwreset", a=self.an.pk)
+        self.an.soc.refresh_from_db()
+        self.assertTrue(self.an.soc.must_change_password)
 
     def test_create_account_and_guards(self):
         self.client.force_login(self.adm)
@@ -689,6 +733,20 @@ class HardeningTests(TestCase):
         self.assertEqual(settings.CACHES["default"]["BACKEND"], "django.core.cache.backends.db.DatabaseCache")
         self.client.post("/login/", {"username": "ana", "password": "wrong"})
         self.assertEqual(cache.get("login-fail:ana"), 1)
+
+    def test_client_ip_ignores_forwarded_header_unless_proxy_is_trusted(self):
+        import ipaddress
+        from django.test import RequestFactory, override_settings
+        from soc.auth import client_ip
+        rf = RequestFactory()
+        spoof = rf.get("/", REMOTE_ADDR="198.51.100.7", HTTP_X_FORWARDED_FOR="1.2.3.4")
+        self.assertEqual(client_ip(spoof), "198.51.100.7")  # default: header ignored
+        with override_settings(TRUSTED_PROXIES=[ipaddress.ip_network("10.0.0.0/8")]):
+            self.assertEqual(client_ip(spoof), "198.51.100.7")  # caller is not a trusted proxy
+            via = rf.get("/", REMOTE_ADDR="10.0.0.2", HTTP_X_FORWARDED_FOR="9.9.9.9, 203.0.113.5, 10.0.0.9")
+            self.assertEqual(client_ip(via), "203.0.113.5")  # the client's own forged 9.9.9.9 is not used
+            bad = rf.get("/", REMOTE_ADDR="10.0.0.2", HTTP_X_FORWARDED_FOR="not-an-ip")
+            self.assertEqual(client_ip(bad), "10.0.0.2")
 
     def test_mfa_secret_encrypted_at_rest(self):
         from django.db import connection

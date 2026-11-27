@@ -29,6 +29,13 @@ KEEP="$(envval BACKUP_KEEP_DAYS)"; KEEP="${KEEP:-14}"
 BKEY="$(envval BACKUP_ENCRYPTION_KEY)"
 PY="$ROOT/.venv/bin/python"
 
+# Dumps contain password hashes and MFA data: refuse to write them unencrypted unless explicitly allowed.
+if [ -z "$BKEY" ] && [ "$(envval ALLOW_UNENCRYPTED_BACKUP)" != "1" ]; then
+  echo "BACKUP_ENCRYPTION_KEY is not set in .env, so no backup was made." >&2
+  echo "Generate one with: python scripts/backup_crypt.py newkey   (or set ALLOW_UNENCRYPTED_BACKUP=1 to accept plaintext dumps)" >&2
+  exit 1
+fi
+
 umask 077
 mkdir -p "$DIR"
 chmod 700 "$DIR"
@@ -64,7 +71,7 @@ if [ -n "$BKEY" ]; then
     exit 1
   fi
 else
-  log "WARNING: BACKUP_ENCRYPTION_KEY not set, backup stored unencrypted"
+  log "WARNING: ALLOW_UNENCRYPTED_BACKUP=1, backup stored unencrypted"
 fi
 log "OK: $OUT ($(du -h "$OUT" | cut -f1))"
 

@@ -29,7 +29,7 @@
 {% endif %}
 {% if backup %}
 <input type="hidden" name="mode" value="backup">
-<div class="lg-f"><label for="id_backup">Backup code</label><input id="id_backup" name="backup_code" type="text" placeholder="xxxx-xxxx" autocomplete="off" autofocus{% if error %} aria-invalid="true"{% endif %}{% if locked %} disabled{% endif %}></div>
+<div class="lg-f"><label for="id_backup">Backup code</label><input id="id_backup" name="backup_code" type="text" placeholder="xxxx-xxxx-xxxx-xxxx" autocomplete="off" autofocus{% if error %} aria-invalid="true"{% endif %}{% if locked %} disabled{% endif %}></div>
 <p class="lg-p" style="margin:0">{{ left_codes }} backup code{{ left_codes|pluralize }} left.</p>
 {% else %}
 <fieldset class="lg-otp"{% if locked %} disabled{% endif %}>

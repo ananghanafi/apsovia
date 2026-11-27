@@ -404,6 +404,7 @@ class Profile(models.Model):
     mfa_last_step = models.BigIntegerField(default=0)  # last accepted TOTP step (replay protection)
     mfa_since = models.DateTimeField(null=True, blank=True)
     backup_codes = models.JSONField(default=list, blank=True)  # sha256 hashes
+    must_change_password = models.BooleanField(default=False, help_text="Set for admin-issued temporary passwords; cleared when the user picks their own")
 
     def __str__(self):
         return f"{self.user.username} ({self.role}{', SOC Lead' if self.soc_lead else ''})"

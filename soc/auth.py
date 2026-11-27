@@ -1,10 +1,13 @@
 """Sign-in (password + TOTP MFA), sign-out, session tracking and the access middleware."""
+import ipaddress
 import time
+from contextlib import contextmanager
 
 from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model, login, logout
 from django.contrib.sessions.models import Session
 from django.core.cache import cache
+from django.db import connection, transaction
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -25,6 +28,19 @@ MFA_SETUP_OK = ("/account/", "/logout/", "/static/", "/api/tick/")
 
 
 # ------------------------------------------------------------------ helpers
+@contextmanager
+def _exclusive(key):
+    """Serialise read-modify-write of one cache counter across all processes.
+
+    cache.get() followed by cache.set() is not atomic: parallel wrong guesses would all read the same
+    count and the lockout would trigger late. A PostgreSQL advisory lock held until the end of the
+    transaction makes concurrent attempts on the same key queue up."""
+    with transaction.atomic():
+        with connection.cursor() as c:
+            c.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [key])
+        yield
+
+
 def _key(u):
     return "login-fail:" + u.strip().lower()
 
@@ -33,8 +49,9 @@ def _fail(username, request, reason):
     """Count a failed attempt for the account and the client IP, and record it in the audit log."""
     from soc.services.engine import aud
     name = (username or "").strip()[:150]
-    fails = cache.get(_key(username), 0) + 1
-    cache.set(_key(username), fails, LOCK_MINUTES * 60)
+    with _exclusive(_key(username)):
+        fails = cache.get(_key(username), 0) + 1
+        cache.set(_key(username), fails, LOCK_MINUTES * 60)
     aud(f"Failed sign-in for '{name[:60]}': {reason} (from {client_ip(request)})", target=name)
     if fails == MAX_ATTEMPTS:
         aud(f"Account '{name[:60]}' locked for {LOCK_MINUTES} min after {MAX_ATTEMPTS} failed attempts "
@@ -51,11 +68,12 @@ def _ip_key(request):
 def _ip_hit(request):
     from soc.services.engine import aud
     now, win = time.time(), settings.LOGIN_IP_WINDOW_MINUTES * 60
-    v = cache.get(_ip_key(request))
-    if not v or now - v["t"] > win:
-        v = {"n": 0, "t": now}
-    v["n"] += 1
-    cache.set(_ip_key(request), v, win)
+    with _exclusive(_ip_key(request)):
+        v = cache.get(_ip_key(request))
+        if not v or now - v["t"] > win:
+            v = {"n": 0, "t": now}
+        v["n"] += 1
+        cache.set(_ip_key(request), v, win)
     if v["n"] == settings.LOGIN_IP_MAX_ATTEMPTS:
         ip = client_ip(request)
         aud(f"IP {ip} blocked from signing in for up to {settings.LOGIN_IP_WINDOW_MINUTES} min after "
@@ -76,8 +94,30 @@ def _locked(username):
     return cache.get(_key(username), 0) >= MAX_ATTEMPTS
 
 
+def _trusted(ip):
+    return any(ip in net for net in settings.TRUSTED_PROXIES)
+
+
 def client_ip(request):
-    return request.META.get("REMOTE_ADDR")
+    """The client's address. X-Forwarded-For is believed only when the request really came from a
+    configured trusted proxy (DJANGO_TRUSTED_PROXIES); then the right-most address that is not itself a
+    trusted proxy is used, so a client cannot choose its own IP by sending the header."""
+    remote = request.META.get("REMOTE_ADDR")
+    if not settings.TRUSTED_PROXIES or not remote:
+        return remote
+    try:
+        if not _trusted(ipaddress.ip_address(remote)):
+            return remote
+        for part in reversed(request.META.get("HTTP_X_FORWARDED_FOR", "").split(",")):
+            part = part.strip()
+            if not part:
+                continue
+            addr = ipaddress.ip_address(part)
+            if not _trusted(addr):
+                return str(addr)
+    except ValueError:
+        return remote  # malformed header: do not let it pick the key
+    return remote
 
 
 def profile(user):
@@ -157,6 +197,8 @@ def _finish(request, user, remember, nxt, via_mfa):
     track_session(request, user, via_mfa)
     with acting(user.username, client_ip(request)):
         aud(f"Sign-in: {user.username} from {client_ip(request)}" + (" (MFA)" if via_mfa else ""), target=user.username)
+    if profile(user).must_change_password:
+        return redirect(reverse("account") + "?change=1")
     if mfa_required(user) and not profile(user).mfa_enabled:
         return redirect(reverse("account") + "?setup=1")
     return redirect(_safe_next(request, nxt) or home_url(user))
@@ -173,6 +215,7 @@ def apply_pending_reset(username):
     u = x.user
     u.password = x.password
     u.save(update_fields=["password"])
+    Profile.objects.filter(user=u).update(must_change_password=False)  # they chose this password themselves
     x.delete()
     end_sessions(user=u)
     with acting("system", None):
@@ -403,6 +446,10 @@ class LoginRequiredMiddleware:
                 return redirect(f"{reverse('login')}?next={p}")
             return self.get_response(request)
         self._touch(request)
+        if not p.startswith(MFA_SETUP_OK) and profile(request.user).must_change_password:
+            if p.startswith(("/api/", "/partials/")):
+                return JsonResponse({"ok": False, "flash": "Change your temporary password first"}, status=403)
+            return redirect(reverse("account") + "?change=1")
         if not p.startswith(MFA_SETUP_OK) and mfa_required(request.user) and not profile(request.user).mfa_enabled:
             if p.startswith(("/api/", "/partials/")):
                 return JsonResponse({"ok": False, "flash": "Set up MFA first"}, status=403)

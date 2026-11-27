@@ -10,24 +10,35 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/5.2/ref/settings/
 """
 
+import ipaddress
 import os
+import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
+from django.core.exceptions import ImproperlyConfigured
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / '.env')
 
 
-# Quick-start development settings - unsuitable for production
-# See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
+# True while running `manage.py test`: the test runner supplies its own throwaway settings.
+TESTING = len(sys.argv) > 1 and sys.argv[1] == 'test'
+
+# Fail closed: debug is OFF unless DJANGO_DEBUG=1 is set explicitly (local development only).
+DEBUG = os.environ.get('DJANGO_DEBUG', '0') == '1'
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY', 'dev-only-insecure-key-change-me')
-
-# SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = os.environ.get('DJANGO_DEBUG', '1') == '1'
+_DEV_SECRET_KEY = 'dev-only-insecure-key-change-me'
+SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY', '')
+if not SECRET_KEY or SECRET_KEY in ('change-me', _DEV_SECRET_KEY) or len(SECRET_KEY) < 32:
+    if not (DEBUG or TESTING):
+        raise ImproperlyConfigured(
+            'DJANGO_SECRET_KEY is missing, a placeholder, or shorter than 32 characters. Generate one with: '
+            'python -c "from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())"  '
+            '(for local development only, set DJANGO_DEBUG=1 in .env).')
+    SECRET_KEY = SECRET_KEY if len(SECRET_KEY) >= 32 else _DEV_SECRET_KEY
 
 ALLOWED_HOSTS = os.environ.get('DJANGO_ALLOWED_HOSTS', 'localhost,127.0.0.1').split(',')
 
@@ -35,7 +46,6 @@ ALLOWED_HOSTS = os.environ.get('DJANGO_ALLOWED_HOSTS', 'localhost,127.0.0.1').sp
 # Application definition
 
 INSTALLED_APPS = [
-    'django.contrib.admin',
     'django.contrib.auth',
     'django.contrib.contenttypes',
     'django.contrib.sessions',
@@ -147,7 +157,8 @@ LOGIN_MAX_ATTEMPTS = int(os.getenv('LOGIN_MAX_ATTEMPTS', '5'))
 LOGIN_LOCK_MINUTES = int(os.getenv('LOGIN_LOCK_MINUTES', '15'))
 
 # Demo mode: the simulated traffic generator exists only when this is on.
-DEMO_MODE = os.getenv('DEMO_MODE', '1') == '1'
+# Off unless enabled in .env (or running locally with DJANGO_DEBUG=1 / the test suite).
+DEMO_MODE = os.getenv('DEMO_MODE', '1' if (DEBUG or TESTING) else '0') == '1'
 
 # Encryption key for MFA secrets (soc.crypto). Comma-separate several keys to rotate.
 MFA_ENCRYPTION_KEY = os.getenv('MFA_ENCRYPTION_KEY', '')
@@ -161,6 +172,9 @@ CACHES = {
     'default': {
         'BACKEND': 'django.core.cache.backends.db.DatabaseCache',
         'LOCATION': 'apsovia_cache',
+        # Django culls a third of the entries once MAX_ENTRIES (default 300) is exceeded. Every wrong
+        # username tried creates an entry, so a low limit would let an attacker flush the lockout counters.
+        'OPTIONS': {'MAX_ENTRIES': 500000, 'CULL_FREQUENCY': 10},
     }
 }
 
@@ -171,6 +185,27 @@ RESET_DELAY_MINUTES = int(os.getenv('RESET_DELAY_MINUTES', '60'))
 # Per-IP limit on failed sign-in / MFA / reset attempts, across all usernames.
 LOGIN_IP_MAX_ATTEMPTS = int(os.getenv('LOGIN_IP_MAX_ATTEMPTS', '20'))
 LOGIN_IP_WINDOW_MINUTES = int(os.getenv('LOGIN_IP_WINDOW_MINUTES', '15'))
+
+
+# HTTPS hardening. Applied whenever DEBUG is off (production); local development over http is unaffected.
+if not (DEBUG or TESTING):
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_SSL_REDIRECT = os.getenv('DJANGO_SSL_REDIRECT', '1') == '1'
+    SECURE_HSTS_SECONDS = int(os.getenv('DJANGO_HSTS_SECONDS', '31536000'))  # 1 year; 0 turns HSTS off
+    # Only when a trusted reverse proxy terminates TLS and sets X-Forwarded-Proto itself.
+    if os.getenv('DJANGO_BEHIND_PROXY', '0') == '1':
+        SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    CSRF_TRUSTED_ORIGINS = [o for o in os.getenv('DJANGO_CSRF_TRUSTED_ORIGINS', '').split(',') if o]
+
+# Reverse proxies whose X-Forwarded-For header may be believed when working out the client IP
+# (used for the per-IP sign-in limit and the audit log). Comma-separated IPs or CIDR ranges.
+# Empty (default) = ignore the header and use the socket address, which cannot be spoofed.
+try:
+    TRUSTED_PROXIES = [ipaddress.ip_network(x.strip(), strict=False)
+                       for x in os.getenv('DJANGO_TRUSTED_PROXIES', '').split(',') if x.strip()]
+except ValueError as e:
+    raise ImproperlyConfigured(f'DJANGO_TRUSTED_PROXIES is not a list of IPs/CIDR ranges: {e}')
 
 # ---------------------------------------------------------------- email (Critical incident notifications)
 # SMTP server used for Critical security notifications (soc/notify.py). Empty EMAIL_HOST = not configured:
@@ -199,8 +234,7 @@ BLAST_SECRET_TOKEN = os.getenv('BLAST_SECRET_TOKEN', '')
 NOTIFY_CA_BUNDLE = os.getenv('NOTIFY_CA_BUNDLE', '')
 
 # Tests must never reach a real mail service.
-import sys as _sys  # noqa: E402
-if len(_sys.argv) > 1 and _sys.argv[1] == "test":
+if TESTING:
     NOTIFY_TRANSPORT = "smtp"
     EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
     BLAST_BASE_URL = BLAST_CLIENT_KEY = BLAST_SECRET_TOKEN = ""

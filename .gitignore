@@ -3,13 +3,21 @@
 .env.*
 !.env.example
 
-# Python
-.venv/
+# Keys / certificates
+*.key
+*.pem
+
+# Python (.venv, .venvsource, venv, env, ...)
+.venv*/
 venv/
+env/
+ENV/
 __pycache__/
 *.py[cod]
 *.egg-info/
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
 .coverage
 htmlcov/
 
@@ -17,14 +25,27 @@ htmlcov/
 staticfiles/
 media/
 *.log
-db.sqlite3
+*.sqlite3
+*.sqlite3-journal
+
+# Node (if a frontend toolchain is added)
+node_modules/
 
 # OS / editor
 .DS_Store
+Thumbs.db
+Desktop.ini
 .vscode/
 .idea/
 
-# Database backups (contain password hashes and MFA secrets)
+# Claude Code local settings
+.claude/settings.local.json
+
+# Database backups (contain password hashes and MFA secrets).
+# scripts/backup_db.sh writes .dump, .dump.part, .dump.enc and .check files.
 *.dump
 *.dump.part
+*.dump.enc
+*.enc
+*.check
 backups/

@@ -14,6 +14,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 cp .env.example .env                  # isi kredensial PostgreSQL & secret key
 createdb apsovia
 .venv/bin/python manage.py migrate
+.venv/bin/python manage.py createcachetable   # tabel cache lockout login (apsovia_cache)
 .venv/bin/python manage.py seed_demo  # reference dataset + 7 days history, processed by the engine
 .venv/bin/python manage.py runserver
 ```
@@ -37,7 +38,7 @@ random staged attacks are written to PostgreSQL, and the engine evaluates the ru
 alerts, opens incidents, auto-executes low-risk responses after 8 s and verifies them after 25 s.
 With Live off, the engine still processes pending events and SLA timers, but no new traffic is generated.
 
-For production, run behind gunicorn/uvicorn with `DJANGO_DEBUG=0`, `collectstatic`, and
+For production, run behind gunicorn/uvicorn with `DJANGO_DEBUG=0` (set `DJANGO_TRUSTED_PROXIES` if a reverse proxy sits in front, so per-IP limits see real client addresses), `collectstatic`, and
 add authentication (the reference has none, so this build keeps the single "Analyst" persona).
 
 ## Sign-in
@@ -71,10 +72,10 @@ Do the same for the `seed_demo` data.
 
 ## MFA and account administration (IAM & MFA)
 
-- **Sign-in MFA.** TOTP (RFC 6238) works with any authenticator app and is implemented with the standard library (`soc/mfa.py`). It has replay protection, plus 8 one-time backup codes stored as SHA-256 hashes. After a correct password, users with MFA enter the 6-digit code at `/login/verify/`. Failed codes count toward the same lockout as failed passwords.
+- **Sign-in MFA.** TOTP (RFC 6238) works with any authenticator app and is implemented with the standard library (`soc/mfa.py`). It has replay protection, plus 8 one-time backup codes (64 bits each) stored as SHA-256 hashes. After a correct password, users with MFA enter the 6-digit code at `/login/verify/`. Failed codes count toward the same lockout as failed passwords.
 - **Enforcement.** The Zero Trust policies "MFA required for all users" and "MFA required for Admin" on the IAM page are enforced. An account that needs MFA but has none can only open **My Account** (`/account/`) until it is set up.
 - **My Account.** Users set up or turn off MFA, create new backup codes, change their password (this signs out their other sessions), and see or end their own sessions.
-- **IAM page (Admin).** Admins create accounts (a temporary password is shown once), change role and SOC Lead, suspend or activate accounts, reset passwords and MFA, and see or end any signed-in session. Suspending an account or resetting its password signs it out immediately. Guards stop you from removing your own Admin role and from removing the last active Admin.
+- **IAM page (Admin).** Admins create accounts (a temporary password is shown once; the user must replace it at first sign-in before anything else opens), change role and SOC Lead, suspend or activate accounts, reset passwords and MFA, and see or end any signed-in session. Suspending an account or resetting its password signs it out immediately. Guards stop you from removing your own Admin role and from removing the last active Admin.
 - **Not yet real.** The "Organization Directory" table and the Access Decision Test remain simulated until a directory (AD, Entra ID or LDAP) is integrated.
 - **Forgot password** (`/login/forgot/`). An account with MFA resets its own password with an authenticator or backup code. Any other request goes to the Admins, who see it under "Password reset requests" on the IAM page. The page never reveals whether a username exists.
 - **QR code** for MFA setup, made with `segno`. Admins can **delete** accounts on the IAM page, after a confirmation prompt. You cannot delete yourself or the last active Admin.
@@ -120,7 +121,7 @@ The header shows **Engine running** or **Engine offline**. Browsers only poll `/
 - **Per-user read state.** Read state for alerts and notifications is kept per user, in the `AlertRead` model. Opening an alert or notification never changes data through GET: the browser marks it read with a POST action (`nread`).
 - **Audit Log page** (`/audit/`) for the roles with Audit access (Admin, Analyst). It filters by actor, IP, target, text and date, and exports CSV. Cells are guarded against spreadsheet formula injection, and every export is itself audited.
 - **Browser security headers.** Content-Security-Policy with a per-request script nonce (`soc/security.py`), Permissions-Policy, and an HttpOnly CSRF cookie.
-- **Encrypted backups.** When `BACKUP_ENCRYPTION_KEY` is set, `scripts/backup_db.sh` encrypts each dump with AES-256-GCM (`scripts/backup_crypt.py`) and keeps only the `.dump.enc` file. `scripts/restore_db.sh` decrypts it to a temporary file. Store the key in a password manager, separate from the backups.
+- **Encrypted backups.** `scripts/backup_db.sh` refuses to run without `BACKUP_ENCRYPTION_KEY` (set `ALLOW_UNENCRYPTED_BACKUP=1` to accept plaintext dumps on purpose). With the key set, it encrypts each dump with AES-256-GCM (`scripts/backup_crypt.py`) and keeps only the `.dump.enc` file. `scripts/restore_db.sh` decrypts it to a temporary file. Store the key in a password manager, separate from the backups.
 
 ## Security additions (round 4)
 

@@ -22,9 +22,10 @@ def _fernet():
     raw = getattr(settings, "MFA_ENCRYPTION_KEY", "") or ""
     keys = [k.strip() for k in raw.split(",") if k.strip()]
     if not keys:
-        if not settings.DEBUG:
+        # Production fails closed. The test runner always forces DEBUG=False, so TESTING is allowed too.
+        if not (settings.DEBUG or getattr(settings, "TESTING", False)):
             raise ImproperlyConfigured("MFA_ENCRYPTION_KEY is not set")
-        # Development fallback only: derived from SECRET_KEY (also kept outside the database).
+        # Development/test fallback only: derived from SECRET_KEY (also kept outside the database).
         keys = [base64.urlsafe_b64encode(hashlib.sha256(("mfa:" + settings.SECRET_KEY).encode()).digest()).decode()]
     return MultiFernet([Fernet(k.encode()) for k in keys])
 

@@ -62,7 +62,9 @@ def _h(code):
 
 def new_backup_codes(n=8):
     """Returns (plain codes to show once, hashes to store)."""
-    plain = [f"{secrets.token_hex(2)}-{secrets.token_hex(2)}" for _ in range(n)]
+    # 4 groups of 4 hex digits = 64 bits. The hashes are unsalted, so the code itself must be too long
+    # to brute-force offline if the database leaks (the old 32-bit codes were not). Old codes still verify.
+    plain = [f"{secrets.token_hex(2)}-{secrets.token_hex(2)}-{secrets.token_hex(2)}-{secrets.token_hex(2)}" for _ in range(n)]
     return plain, [_h(c) for c in plain]
 
 
