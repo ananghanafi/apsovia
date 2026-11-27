@@ -1306,3 +1306,134 @@ class ActionOutputFixTests(TestCase):
         self.assertTrue(self.act(k="iown", i=i.code, v="adm")["ok"])
         self.act(k="iack", i=self.inc().code)
         self.assertEqual(type(i).objects.order_by("-id").first().owner, "ana")
+
+
+class ActionOutputPart2Tests(TestCase):
+    """False positive, reopen, release isolation, block expiry, device commands, audit of notes/tasks/playbook."""
+
+    @classmethod
+    def setUpTestData(cls):
+        call_command("seed_demo", verbosity=0)
+        _no_mfa_policy()
+        from django.contrib.auth.models import User
+        from soc.models import Profile
+        cls.ana = User.objects.create_user("ana", password="x")
+        Profile.objects.create(user=cls.ana, role="Analyst")
+        cls.adm = User.objects.create_superuser("adm", password="x")
+
+    def setUp(self):
+        self.client.force_login(self.ana)
+
+    def act(self, **d):
+        return self.client.post("/api/act/", json.dumps(d), content_type="application/json").json()
+
+    # 7
+    def test_false_positive_needs_reason_withdraws_actions_and_counts_per_rule(self):
+        from soc.models import AuditLog, ResponseAction
+        a = Alert.objects.filter(method=0).first()
+        x = ResponseAction.objects.create(code="RSP-FP1", alert=a, method=0, key="mfa", title="t", target="dimas",
+                                          risk="Medium", status="Awaiting approval", t=E.now())
+        self.assertFalse(self.act(k="afp", a=a.code, fpr="short")["ok"])
+        self.assertFalse(self.act(k="ast", a=a.code, v="False positive")["ok"])
+        r = self.act(k="afp", a=a.code, fpr="Admin testing the VPN with wrong passwords")
+        self.assertTrue(r["ok"])
+        a.refresh_from_db()
+        x.refresh_from_db()
+        self.assertEqual((a.status, a.fp_by), ("False positive", "ana"))
+        self.assertEqual(x.status, "Rejected")
+        self.assertTrue(AuditLog.objects.filter(action__contains="marked false positive", target=a.code).exists())
+        self.assertNotIn(a, list(Alert.objects.exclude(status__in=Alert.CLOSED)))
+        page = self.client.get("/engine/").content.decode()
+        self.assertIn("False positives", page)
+        self.act(k="ast", a=a.code, v="Investigation")  # reopening the alert clears the mark
+        a.refresh_from_db()
+        self.assertEqual(a.fp_reason, "")
+
+    # 8
+    def test_reopen_closed_incident(self):
+        i = E.new_inc("Closed one", "High", auto=True, assets=["web-prod-01"])
+        i.stage, i.closed = 5, E.now()
+        i.save()
+        self.assertFalse(self.act(k="ireopen", i=i.code, rr="no")["ok"])
+        self.assertTrue(self.act(k="ireopen", i=i.code, rr="Same attacker came back an hour later")["ok"])
+        i.refresh_from_db()
+        self.assertEqual((i.stage, i.closed, i.reopened), (1, None, 1))
+        self.assertFalse(self.act(k="ireopen", i=i.code, rr="Same attacker came back an hour later")["ok"])
+
+    # 9
+    def test_release_isolation(self):
+        from soc.models import DeviceCommand, Host
+        Host.objects.get_or_create(name="fin-srv-03")
+        i = E.new_inc("Malware", "High", auto=True, assets=["fin-srv-03"])
+        self.act(k="iiso", i=i.code, a=0)
+        self.assertTrue(Host.objects.get(name="fin-srv-03").isolated)
+        r = self.act(k="iunis", i=i.code, a=0)
+        self.assertIn("released", r["flash"])
+        self.assertFalse(Host.objects.get(name="fin-srv-03").isolated)
+        self.assertEqual(list(DeviceCommand.objects.filter(target="fin-srv-03").values_list("kind", flat=True).order_by("created")),
+                         ["isolate_host", "release_host"])
+
+    # 10
+    @override_settings(BLOCK_TTL_HOURS=24)
+    def test_blocks_expire_and_are_lifted(self):
+        from soc.models import AuditLog, BlockedIP, DeviceCommand
+        ok, msg = E.add_bl("198.18.3.3", "test")
+        self.assertIn("until", msg)
+        b = BlockedIP.objects.get(ip="198.18.3.3")
+        self.assertAlmostEqual((b.expires_at - b.t).total_seconds(), 24 * 3600, delta=5)
+        self.client.force_login(self.adm)
+        r = self.act(k="blkip", a="198.18.3.4", bdur="0")
+        self.assertIn("permanently", r["flash"])
+        self.assertIsNone(BlockedIP.objects.get(ip="198.18.3.4").expires_at)
+        BlockedIP.objects.filter(ip="198.18.3.3").update(expires_at=E.now() - E.timedelta(minutes=1))
+        self.assertFalse(E.is_bl("198.18.3.3"))  # expired blocks no longer count, even before clean-up
+        self.assertEqual(E.expire_blocks(), 1)
+        self.assertFalse(BlockedIP.objects.filter(ip="198.18.3.3").exists())
+        self.assertTrue(DeviceCommand.objects.filter(kind="unblock_ip", target="198.18.3.3").exists())
+        self.assertTrue(AuditLog.objects.filter(action__startswith="Unblock IP 198.18.3.3: block expired").exists())
+
+    # 11
+    def test_device_commands_local_without_connector_and_delivered_with_one(self):
+        from soc import connectors
+        from soc.models import DeviceCommand
+        E.add_bl("198.18.4.4", "test", quiet=True)
+        c = DeviceCommand.objects.get(kind="block_ip", target="198.18.4.4")
+        self.assertEqual(c.status, "local")
+        calls = []
+        try:
+            connectors.register("block_ip", lambda cmd: calls.append(cmd.target) or "added to APSOVIA-BLOCK")
+            E.add_bl("198.18.4.5", "test", quiet=True)
+            c = DeviceCommand.objects.get(target="198.18.4.5")
+            self.assertEqual(c.status, "queued")
+            self.assertEqual(connectors.deliver_due(), 1)
+            c.refresh_from_db()
+            self.assertEqual((c.status, calls), ("applied", ["198.18.4.5"]))
+
+            def boom(cmd):
+                raise ConnectionError("firewall unreachable")
+            connectors.register("block_ip", boom)
+            E.add_bl("198.18.4.6", "test", quiet=True)
+            c = DeviceCommand.objects.get(target="198.18.4.6")
+            for _ in range(5):
+                DeviceCommand.objects.filter(pk=c.pk).update(next_attempt=E.now())
+                connectors.deliver_due()
+            c.refresh_from_db()
+            self.assertEqual((c.status, c.attempts), ("failed", 5))
+            self.assertIn("firewall unreachable", c.log[-1][1])
+        finally:
+            connectors.REGISTRY.clear()
+
+    def test_response_center_shows_device_status(self):
+        self.assertContains(self.client.get("/resp/"), "Device commands")
+
+    # 12
+    def test_notes_tasks_and_playbook_are_audited(self):
+        from soc.models import AuditLog
+        i = E.new_inc("Audit me", "Medium", auto=True)
+        self.act(k="inote", i=i.code, inote="Called the user, login was not theirs")
+        self.act(k="itask", i=i.code, a=i.tasks.first().order)
+        self.act(k="chk", a="1-2", v=True)
+        acts = list(AuditLog.objects.filter(actor="ana").values_list("action", flat=True))
+        self.assertTrue(any("note added" in x for x in acts))
+        self.assertTrue(any("task completed" in x for x in acts))
+        self.assertTrue(any(x.startswith("Playbook step checked: 2. Detection & Analysis") for x in acts))

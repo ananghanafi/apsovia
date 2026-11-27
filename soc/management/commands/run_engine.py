@@ -44,13 +44,14 @@ _last_housekeeping = [0.0]
 
 
 def housekeeping(force=False):
-    """Once a minute: sign out sessions idle past the limit and drop expired sessions."""
+    """Once a minute: sign out idle sessions, drop expired sessions, lift expired IP blocks."""
     if not force and time.time() - _last_housekeeping[0] < 60:
         return
     _last_housekeeping[0] = time.time()
     from soc.auth import purge_stale_sessions
     with acting("system:engine"):
         purge_stale_sessions()
+        E.expire_blocks()
 
 
 def step():
@@ -110,6 +111,9 @@ def start_delivery_thread(is_active, stop, log):
                         notify.release_stuck()
                         last_release = time.time()
                     notify.deliver_due()
+                    from soc import connectors
+                    with acting("system:engine"):
+                        connectors.deliver_due()
             except Exception:
                 log(f"notification delivery error: {traceback.format_exc(limit=2)[-400:]}")
                 try:

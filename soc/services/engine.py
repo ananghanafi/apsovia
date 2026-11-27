@@ -54,22 +54,59 @@ def aud(text, t=None, target=""):
 
 
 def is_bl(ip):
-    return bool(ip) and BlockedIP.objects.filter(ip=ip).exists()
+    """Actively blocked (not yet expired)."""
+    from django.db.models import Q
+    return bool(ip) and BlockedIP.objects.filter(Q(expires_at__isnull=True) | Q(expires_at__gt=now()), ip=ip).exists()
 
 
-def add_bl(ip, why, quiet=False):
+def block_ttl_hours():
+    from django.conf import settings
+    return settings.BLOCK_TTL_HOURS
+
+
+def _actor():
+    from soc.audit import current
+    return current()[0]
+
+
+def add_bl(ip, why, quiet=False, ttl_hours="default", response_action=None, incident=None):
     """Return (ok, message). Never blocks an IP on the protected list (soc/protect.py)."""
     from soc import protect
     if protect.ip_protected(ip):
         if not quiet:
             aud(f"Block of {ip} refused: IP is on the protected list", target=ip)
         return False, f"{ip} is on the protected list and cannot be blocked"
-    if BlockedIP.objects.filter(ip=ip).exists():
+    if is_bl(ip):
         return False, "IP is already in the blocklist"
-    BlockedIP.objects.create(ip=ip, reason=why)
+    hours = block_ttl_hours() if ttl_hours == "default" else ttl_hours
+    exp = now() + timedelta(hours=hours) if hours else None
+    BlockedIP.objects.update_or_create(ip=ip, defaults={"reason": why[:128], "t": now(), "expires_at": exp})
+    from soc import connectors
+    connectors.request("block_ip", ip, _actor(), response_action=response_action, incident=incident,
+                       expires_at=exp.isoformat() if exp else None, reason=why[:128])
+    until = f" until {timezone.localtime(exp):%d %b %H:%M}" if exp else " permanently"
     if not quiet:
-        aud(f"Block IP {ip} (APSOVIA blocklist; firewall not connected yet)", target=ip)
-    return True, f"IP {ip} blocked"
+        aud(f"Block IP {ip}{until} (APSOVIA blocklist; firewall not connected yet)", target=ip)
+    return True, f"IP {ip} blocked{until}"
+
+
+def remove_bl(ip, why):
+    """Lift a block (manual unblock or expiry) and record the device command."""
+    n, _ = BlockedIP.objects.filter(ip=ip).delete()
+    if not n:
+        return False
+    from soc import connectors
+    connectors.request("unblock_ip", ip, _actor(), reason=why)
+    aud(f"Unblock IP {ip}: {why}", target=ip)
+    return True
+
+
+def expire_blocks():
+    """Lift blocks whose time is up (run by the engine about once a minute)."""
+    out = 0
+    for b in BlockedIP.objects.filter(expires_at__isnull=False, expires_at__lte=now()):
+        out += remove_bl(b.ip, f"block expired (set {timezone.localtime(b.t):%d %b %H:%M})")
+    return out
 
 
 # ------------------------------------------------------------------ events
@@ -556,7 +593,7 @@ def inc_sim():
 
 
 def inc_closed(i):
-    Alert.objects.filter(incident=i).update(status="Resolved")
+    Alert.objects.filter(incident=i).exclude(status="False positive").update(status="Resolved")
 
 
 # ------------------------------------------------------------------ response actions
@@ -613,14 +650,19 @@ def exec_act(x, by, t=None, backfill=False):
             tl(i, "act", f"Response {x.code} not executed: {why}. Decide and act manually.", by, t)
         aud(f"Response {x.code} refused: {why}", t, target=tg)
         return False
+    from soc import connectors
     if k == "blk":
         if not is_bl(tg):
-            BlockedIP.objects.create(ip=tg, reason=f"Response {x.code}", t=t)
+            add_bl(tg, f"Response {x.code}", quiet=True, response_action=x, incident=i)
         if backfill:
             blk_after(tg, t)
     elif k == "iso":
         Host.objects.filter(name=tg).update(isolated=True)
+        connectors.request("isolate_host", tg, by, response_action=x, incident=i)
     elif k in ("cred", "sess", "mfa"):
+        for kind in {"cred": ["disable_account", "revoke_sessions"], "sess": ["revoke_sessions"],
+                     "mfa": ["reset_credentials", "require_mfa"]}[k]:
+            connectors.request(kind, tg, by, response_action=x, incident=i)
         u = SocUser.objects.filter(name__istartswith=tg).first()
         if u:
             if k == "cred":
@@ -635,6 +677,7 @@ def exec_act(x, by, t=None, backfill=False):
         last = FirewallRule.objects.filter(is_default=True).first()
         order = (last.order - 1) if last else 0
         name = {"waf": "WAF: payload blocked from ", "rate": "Rate limit ", "seg": "Segmentation ACL "}[k] + tg
+        connectors.request("firewall_rule", tg, by, response_action=x, incident=i, rule=name, action="Deny")
         if not FirewallRule.objects.filter(name=name).exists():
             FirewallRule.objects.create(order=order, name=name, src="User zone" if k == "seg" else tg,
                                         dst=a.asset if a else "Any", port="Any", action="Deny", hits=0, enabled=True)

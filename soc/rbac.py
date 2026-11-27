@@ -13,7 +13,8 @@ TAB_RES = dict(PAGE_RES, std0="Audit", std1="Audit", std2="Audit", std3="Audit")
 
 # Action key -> (resource, level). "W" needs RW, "R" needs at least R, "LEAD" needs RW + SOC Lead.
 _A = {
-    ("Alert", "W"): "ast blk iso case inew iack iadv iesc icomm inote itask iblk iblkall iiso icred ipir iown isev exe cancel ver chk",
+    ("Alert", "W"): "ast afp blk iso case inew iack iadv iesc icomm inote itask iblk iblkall iiso iunis icred ipir iown isev "
+                    "ireopen exe cancel ver chk",
     ("Alert", "R"): "nall nread",
     ("Alert", "LEAD"): "apv rej rauto",
     ("Firewall", "W"): "blkip unb fwt ips ddon ddoff",

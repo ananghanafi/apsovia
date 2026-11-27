@@ -78,7 +78,7 @@ def stat():
     mt = Alert.objects.filter(t_event__isnull=False).only("t", "t_event")
     mttd = [(a.t - a.t_event).total_seconds() for a in mt]
     ra = Cnt(ResponseAction.objects.values_list("status", flat=True))
-    open_ = Alert.objects.exclude(status="Resolved")
+    open_ = Alert.objects.exclude(status__in=Alert.CLOSED)
     return {
         "e60": SecurityEvent.objects.filter(t__gt=n - timedelta(minutes=1), t__lte=n).count(),
         "open": open_.count(), "hc": open_.filter(severity__in=["High", "Critical"]).count(),
@@ -200,7 +200,7 @@ def dashboard(request):
         HD.append({"title": f"{timezone.localtime(s):%a %d/%m %H:%M} – {timezone.localtime(e):%H:%M}", "total": len(inside),
                    "items": [[k, LC[k], hc[k]] for k in ["Critical", "High", "Medium", "Low"]],
                    "href": f"{reverse('alerts')}?t0={int(s.timestamp())}&t1={int(e.timestamp())}" if can_al else None})
-    top = sorted(Alert.objects.exclude(status="Resolved")[:200], key=lambda a: (SEV_ORDER[a.severity], -a.t.timestamp()))[:5]
+    top = sorted(Alert.objects.exclude(status__in=Alert.CLOSED)[:200], key=lambda a: (SEV_ORDER[a.severity], -a.t.timestamp()))[:5]
     for a in top:
         m = max(0, round((n - a.t).total_seconds() / 60))
         a.age = "new" if m < 1 else f"{m} min"
@@ -308,7 +308,10 @@ def engine(request):
     s = stat()
     rsel = int(request.GET.get("r", 0)) % 10
     rules = {r.idx: r for r in DetectionRule.objects.all()}
-    rows = [{"i": i, "M": M, "r": rules.get(i)} for i, M in enumerate(C.ATK)]
+    fp = dict(Alert.objects.filter(status="False positive").order_by().values_list("method").annotate(c=Count("id")))
+    tot = dict(Alert.objects.order_by().values_list("method").annotate(c=Count("id")))
+    rows = [{"i": i, "M": M, "r": rules.get(i), "fp": fp.get(i, 0),
+             "fpr": f"{round(fp.get(i, 0) / tot[i] * 100)}%" if tot.get(i) else "—"} for i, M in enumerate(C.ATK)]
     M = C.ATK[rsel]
     la = Alert.objects.filter(method=rsel).first()
     return page(request, "engine", s=s, rows=rows, rsel=rsel, M=M, cur=la.severity if la else "", pipeline=C.ENGINE_PIPELINE,
@@ -463,10 +466,15 @@ def resp(request):
     s = stat()
     role = "SOC Lead" if rbac.role_of(request.user)[1] else rbac.role_of(request.user)[0]
     lst = sorted(ResponseAction.objects.select_related("incident", "alert")[:300], key=lambda x: (RK.get(x.status, 9), -x.t.timestamp()))[:40]
+    from soc.models import DeviceCommand
+    cmds = {}
+    for c in DeviceCommand.objects.filter(response_action__in=lst).order_by("created"):
+        cmds[c.response_action_id] = c
     for x in lst:
         x.rid = C.ATK[x.method]["rid"]
         x.vdue = x.executed_at + timedelta(seconds=C.VERIFY_SECONDS) if x.executed_at else None
-    return page(request, "resp", s=s, role=role, lst=lst, rauto=Setting.get("rauto", True), grace=C.GRACE_SECONDS,
+        x.cmd = cmds.get(x.pk)
+    return page(request, "resp", cmds=DeviceCommand.objects.all()[:15], s=s, role=role, lst=lst, rauto=Setting.get("rauto", True), grace=C.GRACE_SECONDS,
                 grace_td=timedelta(seconds=C.GRACE_SECONDS), vms_td=timedelta(seconds=C.VERIFY_SECONDS))
 
 
@@ -753,6 +761,7 @@ def vuln(request):
 def intel(request):
     from soc import protect
     return page(request, "intel", res=request.session.get("ioc"), q=request.session.get("iocq", ""), prot=protect.get(),
+                ttl=settings.BLOCK_TTL_HOURS, now=timezone.now(),
                 bl=BlockedIP.objects.all(), feed=IOCFeed.objects.all())
 
 
@@ -1046,12 +1055,36 @@ def _inc(d):
 
 def a_ast(r, d):
     a = _alert(d)
-    if d.get("v") not in Alert.STATUSES:
+    v = d.get("v")
+    if v not in Alert.STATUSES:
         raise Msg("Unknown status")
-    a.status = d["v"]
-    a.save(update_fields=["status"])
-    E.aud(f"{a.code} status → {a.status}")
+    if v == "False positive":
+        raise Msg("Use the False positive button and give a reason")
+    a.status = v
+    if a.fp_reason and v != "False positive":
+        a.fp_reason, a.fp_by, a.fp_at = "", "", None  # reopened: no longer a false positive
+    a.save(update_fields=["status", "fp_reason", "fp_by", "fp_at"])
+    E.aud(f"{a.code} status → {a.status}", target=a.code)
 
+
+def a_afp(r, d):
+    """Mark an alert as a false positive (reason required) and withdraw its pending response actions."""
+    a = _alert(d)
+    why = (d.get("fpr") or "").strip()
+    if len(why) < 10:
+        raise Msg("Explain why this is a false positive (at least 10 characters)")
+    a.status, a.fp_reason, a.fp_by, a.fp_at = "False positive", why[:2000], r.user.username, timezone.now()
+    a.save(update_fields=["status", "fp_reason", "fp_by", "fp_at"])
+    n = 0
+    for x in a.actions.filter(status__in=["Recommended", "Awaiting approval", "Approved"]):
+        x.status, x.auto_at = "Rejected", None
+        x.save(update_fields=["status", "auto_at"])
+        n += 1
+    if a.incident:
+        E.tl(a.incident, "note", f"{a.code} marked false positive by {r.user.username}: {why[:300]}", r.user.username)
+    E.aud(f"{a.code} marked false positive ({a.rule}): {why[:200]}" + (f"; {n} pending action(s) withdrawn" if n else ""),
+          target=a.code)
+    return f"{a.code} marked as false positive" + (f"; {n} pending action(s) withdrawn" if n else "")
 
 def a_blk(r, d):
     a = _alert(d)
@@ -1066,6 +1099,8 @@ def a_iso(r, d):
     a.status = "Containment"
     a.save(update_fields=["status"])
     Host.objects.filter(name=a.asset).update(isolated=True)
+    from soc import connectors
+    connectors.request("isolate_host", a.asset, r.user.username, incident=a.incident)
     E.aud(f"Isolate host {a.asset} ({a.code})")
     return local_only(f"Host {a.asset} marked isolated", "EDR")
 
@@ -1091,13 +1126,15 @@ def a_look(r, d):
 
 
 def a_blkip(r, d):
-    ok, m = E.add_bl(d["a"], "High-reputation IOC")
+    dur = str(d.get("bdur", "default"))
+    ttl = "default" if dur == "default" else (None if dur == "0" else int(dur)) if dur.isdigit() else "default"
+    ok, m = E.add_bl(d["a"], "Manual block (Threat Intel)", ttl_hours=ttl)
     return local_only(m, "firewall") if ok else m
 
 def a_unb(r, d):
-    BlockedIP.objects.filter(ip=d["a"]).delete()
-    E.aud(f"Unblock IP {d['a']}")
-
+    if not E.remove_bl(d["a"], f"unblocked by {r.user.username}"):
+        raise Msg("IP is not in the blocklist")
+    return local_only(f"IP {d['a']} unblocked", "firewall")
 
 def a_patch(r, d):
     c = Vulnerability.objects.get(cve=d["a"])
@@ -1150,6 +1187,8 @@ def a_susp(r, d):
         raise Msg(f"{u.name} is on the protected list and cannot be suspended from APSOVIA")
     u.status = "Suspended" if u.status == "Active" else "Active"
     u.save()
+    from soc import connectors
+    connectors.request("disable_account" if u.status != "Active" else "enable_account", u.name, r.user.username)
     if u.status != "Active":
         UserSession.objects.filter(user=u).delete()
     E.aud(f"Account {u.name} is now {u.status.lower()}")
@@ -1300,6 +1339,22 @@ def a_iesc(r, d):
     E.aud(f"{i.code} escalated to {i.sev}; {sent}", target=i.code)
     return f"Escalated to {i.sev}; {sent}"
 
+def a_ireopen(r, d):
+    """Reopen a closed incident (reason required): back to Containment, alerts back to Investigation."""
+    i = _inc(d)
+    if i.stage < 5:
+        raise Msg("The incident is not closed")
+    why = (d.get("rr") or "").strip()
+    if len(why) < 10:
+        raise Msg("Explain why the incident is reopened (at least 10 characters)")
+    i.stage, i.closed, i.reopened = 1, None, i.reopened + 1
+    i.save(update_fields=["stage", "closed", "reopened"])
+    Alert.objects.filter(incident=i, status="Resolved").update(status="Investigation")
+    E.tl(i, "phase", f"Incident reopened by {r.user.username} (back to {C.IST[1]}): {why[:300]}", r.user.username)
+    E.aud(f"{i.code} reopened: {why[:200]}", target=i.code)
+    return f"{i.code} reopened"
+
+
 def a_icomm(r, d):
     from soc import notify
     i = _inc(d)
@@ -1315,8 +1370,8 @@ def a_inote(r, d):
     tx = (d.get("inote") or "").strip()
     if not tx:
         raise Msg("Write a note first")
-    E.tl(i, "note", tx[:4000], C.ME)
-
+    E.tl(i, "note", tx[:4000], r.user.username)
+    E.aud(f"{i.code}: note added ({len(tx)} characters): {tx[:120]}", target=i.code)
 
 def a_itask(r, d):
     i = _inc(d)
@@ -1325,9 +1380,8 @@ def a_itask(r, d):
     t = i.tasks.get(order=int(d["a"]))
     t.done = not t.done
     t.save()
-    if t.done:
-        E.tl(i, "act", f"Task completed: {t.name}", C.ME)
-
+    E.tl(i, "act", f"Task {'completed' if t.done else 'reopened'}: {t.name}", r.user.username)
+    E.aud(f"{i.code}: task {'completed' if t.done else 'reopened'}: {t.name}", target=i.code)
 
 def a_iblk(r, d):
     i = _inc(d)
@@ -1365,10 +1419,26 @@ def a_iiso(r, d):
     if protect.host_protected(h):
         raise Msg(f"{h} is on the protected list and cannot be isolated from APSOVIA")
     e = Host.objects.filter(name=h).update(isolated=True)
+    from soc import connectors
+    connectors.request("isolate_host", h, r.user.username, incident=i)
     E.tl(i, "act", f"Asset {h} marked isolated in APSOVIA by {r.user.username} (EDR not connected yet: isolate it in the EDR too)", r.user.username)
     E.done_task(i, "Isolate")
     E.aud(f"{i.code}: isolation {h}")
     return local_only(f"{h} marked isolated", "EDR")
+
+
+def a_iunis(r, d):
+    """Release an isolated asset of an incident."""
+    from soc import connectors
+    i = _inc(d)
+    h = i.assets[int(d["a"])]
+    if not Host.objects.filter(name=h, isolated=True).update(isolated=False):
+        raise Msg(f"{h} is not isolated")
+    connectors.request("release_host", h, r.user.username, incident=i)
+    E.tl(i, "act", f"Isolation of {h} released by {r.user.username} (EDR not connected yet: release it in the EDR too)",
+         r.user.username)
+    E.aud(f"{i.code}: isolation of {h} released", target=h)
+    return local_only(f"{h} released from isolation", "EDR")
 
 
 def a_icred(r, d):
@@ -1498,9 +1568,15 @@ def a_ver(r, d):
 
 
 def a_chk(r, d):
-    PlaybookCheck.objects.update_or_create(key=str(d["a"])[:8], defaults={"checked": bool(d.get("v"))})
+    key, on = str(d["a"])[:8], bool(d.get("v"))
+    PlaybookCheck.objects.update_or_create(key=key, defaults={"checked": on})
+    try:
+        ph, it = (int(x) for x in key.split("-"))
+        label = f"{C.IR[ph][0]}: {C.IR[ph][it]}"
+    except (ValueError, IndexError):
+        label = key
+    E.aud(f"Playbook step {'checked' if on else 'unchecked'}: {label}", target="playbook")
     return {"norefresh": True}
-
 
 def a_nread(r, d):
     mark_read(r.user, Alert.objects.filter(code=str(d.get("a", ""))[:16]))

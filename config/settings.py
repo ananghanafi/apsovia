@@ -240,3 +240,7 @@ if TESTING:
     NOTIFY_TRANSPORT = "smtp"
     EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
     BLAST_BASE_URL = BLAST_CLIENT_KEY = BLAST_SECRET_TOKEN = ""
+
+# Automatic, response and incident blocks expire after this many hours (0 = permanent). Manual blocks on
+# Threat Intel choose their own duration. The engine lifts expired blocks about once a minute.
+BLOCK_TTL_HOURS = int(os.getenv('BLOCK_TTL_HOURS', '24'))

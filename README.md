@@ -156,3 +156,11 @@ Set `NOTIFY_TRANSPORT=blast` together with `BLAST_BASE_URL`, `BLAST_APP_UUID`, `
 - **TLS.** Certificates are always verified. Python builds from python.org on macOS ship without a CA bundle, so APSOVIA uses `NOTIFY_CA_BUNDLE`, `SSL_CERT_FILE`, certifi or the system bundle (`/etc/ssl/cert.pem`).
 - **Registered IP.** The server's IP must be registered with the gateway admin.
 - **Tests.** Tests never contact a real mail service: `NOTIFY_TRANSPORT` is forced to a local backend during `manage.py test`.
+
+## Response actions: false positives, undo, expiry, device commands
+
+- **False positive.** An alert can be marked as a false positive. A reason is required, and any pending response actions for it are withdrawn. The Detection Engine shows false positives per rule, to help tune thresholds.
+- **Reopen and release.** A closed incident can be reopened with a reason; it goes back to Containment. An isolated host can be released from the incident.
+- **Block expiry.** Automatic, response and incident blocks expire after `BLOCK_TTL_HOURS` (default 24). Manual blocks on Threat Intel choose 1 h, 24 h, 7 days or permanent. The engine lifts expired blocks once a minute, and each lift is audited.
+- **Device commands.** Every block, unblock, isolation, release and account action creates a `DeviceCommand` (`soc/connectors.py`). With no connector the command stays "Recorded in APSOVIA only". A connector registered with `connectors.register(kind, fn)` makes new commands "queued"; `run_engine` then sends them and retries after 1, 5, 15 and 60 minutes before marking them "failed". Commands are shown in the Response Center.
+- **Audit.** Incident notes, task check-offs and playbook steps are written to the audit log.

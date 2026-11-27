@@ -104,6 +104,7 @@ class Incident(models.Model):
     pir = models.JSONField(null=True, blank=True)
     updated = models.DateTimeField(auto_now=True)
 
+    reopened = models.PositiveSmallIntegerField(default=0)
     origin = models.CharField(max_length=10, choices=ORIGINS, default="simulated")
 
     class Meta:
@@ -114,7 +115,8 @@ class Incident(models.Model):
 
 
 class Alert(models.Model):
-    STATUSES = ["New", "Investigation", "Containment", "Resolved"]
+    STATUSES = ["New", "Investigation", "Containment", "Resolved", "False positive"]
+    CLOSED = ("Resolved", "False positive")
     code = models.CharField(max_length=16, unique=True)
     t = models.DateTimeField(db_index=True)
     title = models.CharField(max_length=200)
@@ -142,6 +144,9 @@ class Alert(models.Model):
     incident = models.ForeignKey(Incident, null=True, blank=True, on_delete=models.SET_NULL, related_name="alerts")
     read = models.BooleanField(default=False)
     origin = models.CharField(max_length=10, choices=ORIGINS, default="simulated")  # "ingested" only if all evidence is
+    fp_reason = models.TextField(blank=True)  # why an analyst marked it a false positive
+    fp_by = models.CharField(max_length=150, blank=True)
+    fp_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ["-t", "-id"]
@@ -194,6 +199,7 @@ class BlockedIP(models.Model):
     ip = models.CharField(max_length=64, unique=True)
     reason = models.CharField(max_length=128)
     t = models.DateTimeField(default=timezone.now)
+    expires_at = models.DateTimeField(null=True, blank=True, db_index=True)  # None = permanent; the engine lifts expired blocks
 
     class Meta:
         ordering = ["-t", "-id"]
@@ -494,3 +500,31 @@ class NotificationLog(models.Model):
 
     class Meta:
         ordering = ["-created"]
+
+
+
+class DeviceCommand(models.Model):
+    """A command for a real device (firewall, EDR, directory) caused by an APSOVIA action.
+
+    Without a connector for its kind the command is recorded with status "local" (APSOVIA's own records
+    changed, the device was not told). With a connector it is "queued", then sent by the engine with
+    retries until "applied" or "failed". See soc/connectors.py."""
+    STATUSES = [("local", "Recorded in APSOVIA only"), ("queued", "Queued"), ("sending", "Sending"),
+                ("applied", "Applied on device"), ("failed", "Failed")]
+    created = models.DateTimeField(default=timezone.now, db_index=True)
+    kind = models.CharField(max_length=32)  # block_ip, unblock_ip, isolate_host, release_host, disable_account, ...
+    target = models.CharField(max_length=200)
+    device = models.CharField(max_length=40)  # firewall, EDR, directory (AD/Entra ID)
+    requested_by = models.CharField(max_length=150)
+    params = models.JSONField(default=dict, blank=True)
+    status = models.CharField(max_length=10, choices=STATUSES, default="local", db_index=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    next_attempt = models.DateTimeField(default=timezone.now)
+    last_attempt = models.DateTimeField(null=True, blank=True)
+    applied_at = models.DateTimeField(null=True, blank=True)
+    log = models.JSONField(default=list)  # [[iso time, message], ...]
+    response_action = models.ForeignKey(ResponseAction, null=True, blank=True, on_delete=models.SET_NULL, related_name="commands")
+    incident = models.ForeignKey(Incident, null=True, blank=True, on_delete=models.SET_NULL, related_name="commands")
+
+    class Meta:
+        ordering = ["-created", "-id"]
