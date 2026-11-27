@@ -48,3 +48,10 @@ input::placeholder{color:#C9D1E8;opacity:.7}
 .lg-otp-row input[aria-invalid=true]{border-color:rgba(255,180,171,.6)}
 .lg-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 @media (max-width:420px){.lg-otp-row{gap:6px}.lg-otp-row input{width:44px;height:54px}}
+/* password show/hide (eye icon) */
+.pw-wrap{position:relative;display:block}
+.pw-wrap input{width:100%;padding-right:52px}
+.pw-eye{position:absolute;right:2px;top:50%;transform:translateY(-50%);width:44px;height:44px;display:grid;place-items:center;border:0;border-radius:10px;background:transparent;color:#C9D1E8;cursor:pointer}
+.pw-eye:hover{color:#FFFFFF;background:rgba(255,255,255,.06)}
+.pw-eye:focus-visible{outline:2px solid #F5A623;outline-offset:-2px}
+.pw-eye:disabled{opacity:.4;cursor:not-allowed}
