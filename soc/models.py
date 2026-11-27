@@ -189,6 +189,7 @@ class ResponseAction(models.Model):
     executed_at = models.DateTimeField(null=True, blank=True)
     executed_by = models.CharField(max_length=64, blank=True)
     auto_at = models.DateTimeField(null=True, blank=True)
+    would_auto = models.BooleanField(default=False)  # held by observation mode: would have run automatically
     verify = models.JSONField(null=True, blank=True)  # {"ok":bool,"late":n,"bl":n}
 
     class Meta:

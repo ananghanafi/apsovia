@@ -104,6 +104,25 @@ def incident_message(incident, kind, actor):
     return n, ""
 
 
+def breaker_message(group, label, limit, x):
+    """Warn the escalation recipients that automatic actions were paused (real data only)."""
+    to = [r.strip() for r in settings.NOTIFY_ESCALATION_EMAILS.split(",") if r.strip()]
+    if not to or getattr(x.alert, "origin", "simulated") != "ingested":
+        return None
+    now = timezone.now()
+    body = "\n".join([
+        "AUTOMATIC ACTIONS PAUSED", SENDER, "",
+        f"APSOVIA ran {limit} automatic {label} within one hour, which is the configured safety limit.",
+        f"Automatic {label} are paused for one hour. New proposals wait for SOC Lead approval in the Response Center.",
+        "", "Please check whether a detection rule or a log source is misbehaving before resetting the breaker.",
+        f"Last proposal: {x.code} {x.title} → {x.target}", "",
+        f"Response Center: {settings.APSOVIA_BASE_URL.rstrip('/')}/resp/", "",
+        "Sent automatically by APSOVIA. Do not reply."])
+    return NotificationLog.objects.create(dedup_key=f"email:breaker:{group}:{now.isoformat()}", channel="email", kind="breaker",
+                                          alert=x.alert, recipients=to,
+                                          subject=f"[APSOVIA] Automatic {label} paused (safety limit reached)", body=body)
+
+
 # ------------------------------------------------------------------ content (from PostgreSQL)
 def _local(t):
     return timezone.localtime(t).strftime("%Y-%m-%d %H:%M:%S %Z") if t else "—"

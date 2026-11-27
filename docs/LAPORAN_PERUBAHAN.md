@@ -2,7 +2,7 @@
 
 **Tanggal:** 26 November 2026
 **Cakupan:** semua perubahan setelah konsol SOC selesai dibangun ulang dengan Django + PostgreSQL.
-**Status uji:** 79 tes otomatis lulus (`python manage.py test soc`), termasuk uji browser.
+**Status uji:** 104 tes otomatis lulus (`python manage.py test soc`), termasuk uji browser untuk kelima role.
 
 **Pembaruan terbaru:** bagian 11, yaitu perbaikan nomor 1–4 dari screening ketiga dan penghapusan backup lama yang tidak terenkripsi.
 
@@ -280,6 +280,42 @@ Dicek dengan screenshot dalam tiga keadaan: desktop lebar, desktop ciut, dan mob
 - **Pengaman tes:** semua tes otomatis dipaksa memakai transport lokal, sehingga tidak pernah mengirim email sungguhan. Perilaku Blast diuji dengan respons gateway palsu, termasuk kegagalan sebagian dan percobaan ulang.
 
 **Catatan keamanan:** client key dan secret token gateway sempat tertulis di percakapan. Sebaiknya minta admin Blast Gateway menggantinya sebelum dipakai untuk produksi, lalu perbarui `.env`.
+
+---
+
+## 17. Output action: perbaikan sebelum integrasi data asli (nomor 1–15)
+
+Hasil audit tombol tindakan menunjukkan beberapa tombol menyesatkan, tidak bisa dibatalkan, atau belum punya pengaman. Perbaikannya dikerjakan dalam tiga putaran.
+
+**Putaran 1, nomor 1–6 (commit `5845469`)**
+| No | Perbaikan |
+|---|---|
+| 1 | **Escalate** dan **Update management** sekarang benar-benar mengirim email ke `NOTIFY_ESCALATION_EMAILS` (saat ini aliapatriciaaa@gmail.com), hanya untuk incident dari data asli. Teks palsu "CISO and management notified" dihapus, dan timeline mencatat apa yang benar-benar terjadi. |
+| 2 | **Reset credentials** diganti menjadi **"Record manual credential reset"**, karena Apsovia belum bisa mereset password di AD/Entra ID. |
+| 3 | Semua tindakan ke perangkat (block, isolate, suspend, firewall, IPS, patch, DLP, execute) menyatakan dengan jujur bahwa tindakan hanya tercatat di Apsovia. Catatan yang sama tampil di kartu-kartu tindakan. |
+| 4 | **Protected list** (IP/rentang, host, akun) di halaman Threat Intel, khusus Admin. Berlaku untuk tindakan manual, tindakan yang disetujui SOC Lead, dan tindakan otomatis. **Belum diisi**, menunggu keputusan pemilik sistem. |
+| 5 | Logika acak 50% untuk alert High diganti aturan pasti: setiap alert High/Critical yang belum punya incident terbuka selalu dibuatkan incident. |
+| 6 | Owner incident dipilih dari akun Apsovia yang aktif (Admin/Analyst). Acknowledge otomatis menetapkan pengguna sebagai owner. |
+
+**Putaran 2, nomor 7–12 (commit `e8dc046`)**
+| No | Perbaikan |
+|---|---|
+| 7 | Status **False positive** untuk alert, dengan alasan wajib. Tindakan yang masih menunggu ditarik, dan jumlah false positive tampil per aturan di Detection Engine. |
+| 8 | **Buka kembali incident** yang sudah ditutup, dengan alasan. Incident kembali ke tahap Containment. |
+| 9 | **Lepas isolasi host** (tombol Release). |
+| 10 | **Masa berlaku blokir IP**: blokir otomatis, respons, dan incident berlaku 24 jam (`BLOCK_TTL_HOURS`). Blokir manual bisa memilih 1 jam, 24 jam, 7 hari, atau permanen. Mesin mencabut blokir yang habis. |
+| 11 | **Perintah perangkat** (`DeviceCommand`, `soc/connectors.py`) untuk setiap tindakan perangkat. Tanpa konektor statusnya "Recorded in APSOVIA only". Konektor yang didaftarkan nanti langsung dipakai, dengan percobaan ulang dan status Applied/Failed. |
+| 12 | Catatan incident, centang tugas, dan langkah playbook masuk Audit Log. |
+
+**Putaran 3, nomor 14–15 (commit berikutnya)**
+| No | Perbaikan |
+|---|---|
+| 14 | **Mode observasi** (khusus SOC Lead): deteksi dan usulan tetap berjalan, tapi tidak ada yang dijalankan otomatis, dan perintah perangkat ditahan. Usulan yang seharusnya berjalan dihitung dan dibandingkan dengan false positive. Header menampilkan penanda "Observation mode". |
+| 15 | **Pemutus arus**: maksimal 20 blokir otomatis dan 3 isolasi otomatis per jam (bisa diatur di `.env`). Kalau batas terlewati, otomatisasi kelompok itu berhenti selama 1 jam, usulan menunggu persetujuan, kejadian dicatat di audit log, dan email dikirim (data asli saja). Penanda "Auto-actions paused" muncul di header. |
+
+**Tidak dikerjakan atas keputusan pemilik sistem:** nomor 13, aturan dua orang. Alia tetap satu-satunya Admin.
+
+**Belum dikerjakan:** konektor sungguhan ke firewall, EDR, dan AD/Entra ID (tahap integrasi).
 
 ---
 

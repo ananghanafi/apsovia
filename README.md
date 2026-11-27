@@ -164,3 +164,21 @@ Set `NOTIFY_TRANSPORT=blast` together with `BLAST_BASE_URL`, `BLAST_APP_UUID`, `
 - **Block expiry.** Automatic, response and incident blocks expire after `BLOCK_TTL_HOURS` (default 24). Manual blocks on Threat Intel choose 1 h, 24 h, 7 days or permanent. The engine lifts expired blocks once a minute, and each lift is audited.
 - **Device commands.** Every block, unblock, isolation, release and account action creates a `DeviceCommand` (`soc/connectors.py`). With no connector the command stays "Recorded in APSOVIA only". A connector registered with `connectors.register(kind, fn)` makes new commands "queued"; `run_engine` then sends them and retries after 1, 5, 15 and 60 minutes before marking them "failed". Commands are shown in the Response Center.
 - **Audit.** Incident notes, task check-offs and playbook steps are written to the audit log.
+
+## Automation safety (observation mode, circuit breaker)
+
+The safety gate is in `soc/guard.py`. It applies only to automatic actions; actions taken by a person are never blocked by it.
+
+- **Observation mode.** A SOC Lead turns it on with the switch under Response Center → Automation safety. While it is on:
+  - detection, alerts, incidents and proposals keep working;
+  - nothing runs automatically;
+  - queued device commands are held;
+  - proposals that would have run are marked `would_auto`, and the card reports how many of them were later marked false positive or rejected.
+
+  The header shows "Observation mode" while it is on.
+- **Circuit breaker.** At most `AUTO_LIMIT_BLOCK_PER_HOUR` (default 20) automatic blocks or firewall rules, and `AUTO_LIMIT_ISOLATE_PER_HOUR` (default 3) automatic isolations, run per hour. When a limit is reached:
+  - that kind of automatic action pauses for one hour, and new proposals need SOC Lead approval;
+  - the event is audited, and `NOTIFY_ESCALATION_EMAILS` gets an email (real data only);
+  - the header shows "Auto-actions paused".
+
+  The breaker closes by itself after one hour, or a SOC Lead can choose **Resume now**.

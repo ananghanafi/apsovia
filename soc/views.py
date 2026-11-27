@@ -63,7 +63,7 @@ def base(request, tab, **kw):
            "can_alert": can_alert, "soc_role": role, "soc_lead": lead,
            "page_level": rbac.level(u, rbac.TAB_RES[tab]) if tab in rbac.TAB_RES else "RW",
            "demo_mode": settings.DEMO_MODE, "sim_on": settings.DEMO_MODE and Setting.get("sim_on", True),
-           "engine": engine_status(), "deny": ",".join(rbac.denied_actions(u))}
+           "engine": engine_status(), **_guard_ctx(), "deny": ",".join(rbac.denied_actions(u))}
     ctx.update(kw)
     return ctx
 
@@ -474,7 +474,10 @@ def resp(request):
         x.rid = C.ATK[x.method]["rid"]
         x.vdue = x.executed_at + timedelta(seconds=C.VERIFY_SECONDS) if x.executed_at else None
         x.cmd = cmds.get(x.pk)
-    return page(request, "resp", cmds=DeviceCommand.objects.all()[:15], s=s, role=role, lst=lst, rauto=Setting.get("rauto", True), grace=C.GRACE_SECONDS,
+    would = ResponseAction.objects.filter(would_auto=True)
+    obs = {"would": would.count(), "fp": would.filter(alert__status="False positive").count(),
+           "rejected": would.filter(status="Rejected").count()}
+    return page(request, "resp", cmds=DeviceCommand.objects.all()[:15], obs=obs, s=s, role=role, lst=lst, rauto=Setting.get("rauto", True), grace=C.GRACE_SECONDS,
                 grace_td=timedelta(seconds=C.GRACE_SECONDS), vms_td=timedelta(seconds=C.VERIFY_SECONDS))
 
 
@@ -963,6 +966,12 @@ def unread_count(user):
 def mark_read(user, alerts):
     from soc.models import AlertRead
     AlertRead.objects.bulk_create([AlertRead(user=user, alert=a) for a in alerts], ignore_conflicts=True)
+
+
+def _guard_ctx():
+    from soc import guard
+    st = guard.status()
+    return {"observe": guard.observing(), "breakers": st, "breaker_on": any(b["tripped"] for b in st)}
 
 
 def engine_status():
@@ -1752,6 +1761,24 @@ def a_prot_save(r, d):
     E.aud(f"Protected list updated: {len(val['ips'])} IP/range, {len(val['hosts'])} host, {len(val['accounts'])} account",
           target="protected list")
     return "Protected list saved"
+
+
+def a_obs_toggle(r, d):
+    from soc import guard
+    on = not guard.observing()
+    guard.set_observing(on)
+    E.aud(f"Observation mode {'ON: automatic actions and device commands paused' if on else 'OFF: automatic actions resume'}",
+          target="automation")
+    return {"flash": "Observation mode on: nothing runs automatically" if on else "Observation mode off: automatic actions resume",
+            "sim_on": on}
+
+
+def a_breaker_reset(r, d):
+    from soc import guard
+    done = guard.reset(str(d.get("a", "all")), r.user.username)
+    if not done:
+        raise Msg("No circuit breaker is tripped")
+    return f"Circuit breaker reset: automatic {', '.join(guard.LABEL[g] for g in done)} resume"
 
 
 def a_sim_toggle(r, d):

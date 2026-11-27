@@ -103,3 +103,6 @@ html.sb-c .sb-tg:hover::after,html.sb-c .sb-tg:focus-visible::after{content:"Exp
 .prot label{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:500;color:var(--mu)}
 .prot textarea{font:13px ui-monospace,Menlo,monospace;padding:8px;border-radius:8px;border:1px solid var(--bd);background:transparent;color:var(--tx);resize:vertical;min-height:110px}
 .grid.prot{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:10px 0}
+.gpill{display:inline-flex;align-items:center;font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;text-decoration:none;white-space:nowrap}
+.gpill.obs{background:rgba(43,74,156,.12);color:var(--ac);border:1px solid rgba(43,74,156,.35)}
+.gpill.brk{background:rgba(198,40,40,.12);color:var(--crit);border:1px solid rgba(198,40,40,.4)}

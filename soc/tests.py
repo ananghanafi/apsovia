@@ -1437,3 +1437,87 @@ class ActionOutputPart2Tests(TestCase):
         self.assertTrue(any("note added" in x for x in acts))
         self.assertTrue(any("task completed" in x for x in acts))
         self.assertTrue(any(x.startswith("Playbook step checked: 2. Detection & Analysis") for x in acts))
+
+
+class AutomationSafetyTests(TestCase):
+    """Observation mode and the circuit breaker for automatic actions."""
+
+    @classmethod
+    def setUpTestData(cls):
+        call_command("seed_demo", verbosity=0)
+        _no_mfa_policy()
+        from django.contrib.auth.models import User
+        from soc.models import Profile
+        cls.lead = User.objects.create_user("lead", password="x")
+        Profile.objects.create(user=cls.lead, role="Analyst", soc_lead=True)
+        cls.ana = User.objects.create_user("ana", password="x")
+        Profile.objects.create(user=cls.ana, role="Analyst")
+
+    def act(self, **d):
+        return self.client.post("/api/act/", json.dumps(d), content_type="application/json")
+
+    def proposal(self, n, key="blk"):
+        from soc.models import ResponseAction
+        a = Alert.objects.first()
+        return ResponseAction.objects.create(code=f"RSP-G{n}", alert=a, method=0, key=key, title="Block", target=f"198.18.20.{n}",
+                                             risk="Low", status="Recommended", t=E.now(), auto_at=E.now() - E.timedelta(seconds=1))
+
+    def test_observation_mode_holds_auto_actions_and_device_commands(self):
+        from soc import connectors, guard
+        from soc.models import DeviceCommand
+        self.client.force_login(self.lead)
+        self.assertTrue(self.act(k="obs_toggle").json()["ok"])
+        self.assertTrue(guard.observing())
+        x = self.proposal(1)
+        E.resp_tick(E.now())
+        x.refresh_from_db()
+        self.assertEqual((x.status, x.would_auto, x.auto_at), ("Recommended", True, None))
+        self.assertFalse(BlockedIP.objects.filter(ip="198.18.20.1").exists())
+        try:  # queued device commands are held too
+            connectors.register("block_ip", lambda c: "ok")
+            E.add_bl("198.18.20.99", "manual", quiet=True)  # people can still act by hand
+            self.assertEqual(connectors.deliver_due(), 0)
+            self.assertEqual(DeviceCommand.objects.get(target="198.18.20.99").status, "queued")
+        finally:
+            connectors.REGISTRY.clear()
+        self.assertContains(self.client.get("/resp/"), "would have run automatically")
+        self.assertContains(self.client.get("/alerts/"), "Observation mode")
+        self.client.force_login(self.ana)
+        self.assertEqual(self.act(k="obs_toggle").status_code, 403)  # SOC Lead only
+
+    @override_settings(AUTO_LIMIT_BLOCK_PER_HOUR=3)
+    def test_circuit_breaker_pauses_after_limit(self):
+        from soc import guard
+        from soc.models import AuditLog, ResponseAction
+        ResponseAction.objects.update(executed_by="seed")  # start the hour with no automatic actions
+        xs = [self.proposal(n) for n in range(1, 6)]
+        E.resp_tick(E.now())
+        for x in xs:
+            x.refresh_from_db()
+        self.assertEqual([x.status for x in xs].count("Executed"), 3)
+        self.assertEqual([x.status for x in xs].count("Awaiting approval"), 2)
+        self.assertTrue(guard.tripped("block"))
+        self.assertTrue(AuditLog.objects.filter(action__startswith="Circuit breaker tripped").exists())
+        self.assertFalse(guard.tripped("isolate"))  # other groups unaffected
+        self.client.force_login(self.lead)
+        self.assertContains(self.client.get("/resp/"), "Paused since")
+        self.assertTrue(self.act(k="breaker_reset", a="block").json()["ok"])
+        self.assertFalse(guard.tripped("block"))
+
+    def test_breaker_closes_itself_after_an_hour(self):
+        from soc import guard
+        from soc.models import Setting
+        Setting.put("breaker", {"block": {"at": (E.now() - E.timedelta(minutes=61)).isoformat(), "limit": 20}})
+        self.assertFalse(guard.tripped("block"))
+
+    @override_settings(AUTO_LIMIT_BLOCK_PER_HOUR=1, NOTIFY_ESCALATION_EMAILS="aliapatriciaaa@gmail.com")
+    def test_breaker_email_only_for_real_data(self):
+        from soc.models import NotificationLog
+        from soc.models import ResponseAction
+        ResponseAction.objects.update(executed_by="seed")
+        a = Alert.objects.first()
+        a.origin = "simulated"
+        a.save()
+        self.proposal(1), self.proposal(2)
+        E.resp_tick(E.now())
+        self.assertFalse(NotificationLog.objects.filter(kind="breaker").exists())

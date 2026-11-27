@@ -97,6 +97,9 @@ def deliver(cmd):
 
 
 def deliver_due():
+    from soc import guard
+    if guard.observing():  # observation mode: queued commands are held, nothing reaches devices
+        return 0
     return sum(deliver(c) for c in _claim())
 
 

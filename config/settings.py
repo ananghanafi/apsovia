@@ -244,3 +244,7 @@ if TESTING:
 # Automatic, response and incident blocks expire after this many hours (0 = permanent). Manual blocks on
 # Threat Intel choose their own duration. The engine lifts expired blocks about once a minute.
 BLOCK_TTL_HOURS = int(os.getenv('BLOCK_TTL_HOURS', '24'))
+
+# Circuit breaker for automatic response actions (soc/guard.py): limit per hour.
+AUTO_LIMIT_BLOCK_PER_HOUR = int(os.getenv('AUTO_LIMIT_BLOCK_PER_HOUR', '20'))
+AUTO_LIMIT_ISOLATE_PER_HOUR = int(os.getenv('AUTO_LIMIT_ISOLATE_PER_HOUR', '3'))

@@ -16,7 +16,7 @@ _A = {
     ("Alert", "W"): "ast afp blk iso case inew iack iadv iesc icomm inote itask iblk iblkall iiso iunis icred ipir iown isev "
                     "ireopen exe cancel ver chk",
     ("Alert", "R"): "nall nread",
-    ("Alert", "LEAD"): "apv rej rauto",
+    ("Alert", "LEAD"): "apv rej rauto obs_toggle breaker_reset",
     ("Firewall", "W"): "blkip unb fwt ips ddon ddoff",
     ("Vuln", "W"): "patch scan scs",
     ("IAM", "W"): "mfa revoke susp term pol acct_role acct_lead acct_susp acct_mfareset acct_pwreset acct_endall acct_end acct_new acct_del acct_reqdone acct_rs_cancel acct_rs_apply prot_save",

@@ -7,7 +7,7 @@
 <form method="get" style="margin:0;margin-left:auto"><select name="status" aria-label="Status"><option value="">All statuses</option>{% for v, n in statuses %}<option value="{{ v }}"{% opt_selected v st %}>{{ n }}</option>{% endfor %}</select> <button class="btn" type="submit">Filter</button></form>
 </div>
 <div class="tbl"><table><tr><th>Queued</th><th>Type</th><th>Incident</th><th>Subject</th><th>Recipients</th><th>Status</th><th>Attempts</th><th>Sent</th><th>Last error</th></tr>
-{% for n in pg %}<tr><td style="white-space:nowrap">{{ n.created|date:"d M Y H:i:s" }}</td><td>{% if n.kind == "critical_incident" %}Critical incident{% elif n.kind == "escalation" %}Escalation{% elif n.kind == "mgmt_update" %}Management update{% else %}SMTP test{% endif %}</td>
+{% for n in pg %}<tr><td style="white-space:nowrap">{{ n.created|date:"d M Y H:i:s" }}</td><td>{% if n.kind == "critical_incident" %}Critical incident{% elif n.kind == "escalation" %}Escalation{% elif n.kind == "mgmt_update" %}Management update{% elif n.kind == "breaker" %}Safety limit{% else %}SMTP test{% endif %}</td>
 <td>{% if n.incident %}<a href="{% url 'cases' %}?i={{ n.incident.code }}#idet">{{ n.incident.code }}</a>{% else %}—{% endif %}</td>
 <td>{{ n.subject }}</td><td>{% for r, s in n.per_recipient %}<div>{{ r }} <span class="{% if s == 'queued' %}st-ok{% elif s == 'failed' %}st-gap{% else %}note{% endif %}">{% if s == 'queued' %}accepted{% else %}{{ s }}{% endif %}</span></div>{% endfor %}</td>
 <td>{% if n.status == "sent" %}<span class="st-ok">Sent</span>{% elif n.status == "failed" %}<span class="st-gap">Failed</span>{% else %}<span class="st-par">{{ n.get_status_display }}</span>{% endif %}</td>

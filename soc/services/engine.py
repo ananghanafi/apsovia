@@ -621,8 +621,13 @@ def gen_acts(a, n=None, backfill=False):
             if backfill:
                 exec_act(x, "Auto (low risk)", (n or a.t) + timedelta(seconds=2), backfill=True)
             else:
-                x.auto_at = now() + timedelta(seconds=C.GRACE_SECONDS)
-                x.save(update_fields=["auto_at"])
+                from soc import guard
+                outcome = guard.gate(x)
+                if outcome == "run":
+                    x.auto_at = now() + timedelta(seconds=C.GRACE_SECONDS)
+                    x.save(update_fields=["auto_at"])
+                else:
+                    guard.hold(x, outcome)
 
 
 def blk_after(ip, t):
@@ -719,8 +724,13 @@ def verify(x, at=None):
 
 
 def resp_tick(n):
+    from soc import guard
     for x in ResponseAction.objects.filter(status="Recommended", auto_at__isnull=False, auto_at__lte=n):
-        exec_act(x, "Auto (low risk)", n)
+        outcome = guard.gate(x)  # re-checked at run time: observation mode or the breaker may have changed
+        if outcome == "run":
+            exec_act(x, "Auto (low risk)", n)
+        else:
+            guard.hold(x, outcome)
     for x in ResponseAction.objects.filter(status="Executed", executed_at__lte=n - timedelta(seconds=C.VERIFY_SECONDS)):
         verify(x, n)
 
