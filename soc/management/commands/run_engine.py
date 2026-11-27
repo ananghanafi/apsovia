@@ -93,6 +93,37 @@ def drop_broken_connection():
         connection.close()
 
 
+def start_delivery_thread(is_active, stop, log):
+    """Send queued notifications (soc/notify.py) about once a second, separately from detection,
+    so a slow or unreachable SMTP server never delays the engine. Works only while this engine
+    holds the lock (is_active); rows are claimed with SELECT … FOR UPDATE SKIP LOCKED."""
+    import threading
+    from django.db import connection as thread_conn
+
+    def loop():
+        from soc import notify
+        last_release = 0.0
+        while not stop["now"]:
+            try:
+                if is_active():
+                    if time.time() - last_release > 60:
+                        notify.release_stuck()
+                        last_release = time.time()
+                    notify.deliver_due()
+            except Exception:
+                log(f"notification delivery error: {traceback.format_exc(limit=2)[-400:]}")
+                try:
+                    thread_conn.close()
+                except Exception:
+                    pass
+            time.sleep(1)
+        thread_conn.close()
+
+    t = threading.Thread(target=loop, name="apsovia-notify", daemon=True)
+    t.start()
+    return t
+
+
 class Command(BaseCommand):
     help = "Run the SOC engine in the background (detection, SLA, response, verification, scans)."
 
@@ -118,6 +149,8 @@ class Command(BaseCommand):
 
         self.log(f"APSOVIA engine starting (demo mode: {'on' if settings.DEMO_MODE else 'off'}). Ctrl+C stops it.")
         errors, waiting, had_lock = 0, False, False
+        state = {"active": False}
+        start_delivery_thread(lambda: state["active"], stop, self.log)
         try:
             while not stop["now"]:
                 # Work only while holding the lock. It is checked every step, because it is
@@ -126,6 +159,7 @@ class Command(BaseCommand):
                     if had_lock:
                         self.log("Engine lock lost (database connection dropped); trying to get it back")
                         had_lock = False
+                    state["active"] = False
                     if not take_lock():
                         if not waiting:
                             self.log("Another engine holds the lock; waiting to take over")
@@ -135,6 +169,7 @@ class Command(BaseCommand):
                     self.log("Engine lock acquired: this engine is now the active one")
                     waiting, had_lock = False, True
                 had_lock = True
+                state["active"] = True
                 t0 = time.monotonic()
                 try:
                     step()

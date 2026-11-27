@@ -133,3 +133,15 @@ The header shows **Engine running** or **Engine offline**. Browsers only poll `/
 
 - `python manage.py test soc` also runs `soc/tests_browser.py`. That test opens every page as each of the five roles in headless Chrome and fails on any JavaScript error. It exercises a content click, the sidebar toggle, the bell, the Standards flyout and Escape. It is skipped when Chrome is not installed; set `CHROME_BIN` to point at another browser binary.
 - **Session clean-up.** Once a minute the engine signs out sessions idle longer than `SESSION_IDLE_MINUTES`, for example a browser closed without signing out, and deletes expired Django sessions. Each clean-up is audited. My Account and IAM list only sessions that are still active.
+
+## Critical incident email notifications
+
+APSOVIA emails `NOTIFY_CRITICAL_EMAILS` when the detection engine confirms a **Critical** incident from **real, ingested log data**. The code is in `soc/notify.py`.
+
+- **Origin tracking.** Every event, alert and incident has an `origin`: `simulated` (simulator, `seed_demo`, demo attacks) or `ingested` (a real log source). An alert counts as `ingested` only when all of its evidence events are. Only ingested Critical incidents notify. Nothing in APSOVIA produces `ingested` events yet, so **no email is sent until a real log ingest pipeline exists**.
+- **Triggers.** The engine triggers an email when it creates a Critical incident, raises a correlated incident to Critical, or raises an alert linked to an incident to Critical. Incidents created by analysts and severities changed by hand never notify. High, Medium, Low and Informational never notify.
+- **Deduplication.** Each email has a unique key `email:critical:<incident>`, so an incident produces at most one email.
+- **Content.** Every field comes from PostgreSQL at the time of detection: Incident ID, attack type, source and destination IP, detection time, rule, affected asset, description, evidence and recommended actions. When the log source does not provide a destination IP, the email says so.
+- **Delivery.** A delivery thread inside `run_engine` sends emails outside the detection loop. Rows are claimed with `SELECT … FOR UPDATE SKIP LOCKED`. A failed attempt is retried after 1, 5, 15 and 60 minutes; after the 5th failure the email is marked `failed`. History, status, attempts, timestamps and every error are stored in `NotificationLog` and shown at **Audit Log → Email notification history** (`/audit/notifications/`).
+- **Timing.** This is near-real-time, not instant push. The engine checks for new events every second and the delivery thread checks its queue every second, so an email normally leaves about 1–2 s after the triggering event is stored. Arrival after that depends on the SMTP server.
+- **Setup.** Set `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS` and `DEFAULT_FROM_EMAIL` in `.env`; for Gmail, use smtp.gmail.com:587 with an App Password. Then run `python manage.py notify_test`. It sends a test email clearly labelled as an SMTP test, not an alert, and records it in the history.

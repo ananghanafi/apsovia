@@ -16,6 +16,6 @@
 {% for x in pg %}<tr><td style="white-space:nowrap">{{ x.t|date:"d M Y H:i:s" }}</td><td>{{ x.actor }}</td><td>{{ x.ip|default:"—" }}</td><td>{{ x.target|default:"—" }}</td><td>{{ x.action }}</td></tr>
 {% empty %}<tr><td colspan="5" class="note">No entries match.</td></tr>{% endfor %}</table></div>
 {% if pg.paginator.num_pages > 1 %}<div class="fb" style="margin-top:10px;align-items:center">{% if pg.has_previous %}<a class="btn" href="?page={{ pg.previous_page_number }}{% if keep %}&{{ keep }}{% endif %}">‹ Newer</a>{% endif %}<span class="note">Page {{ pg.number }} of {{ pg.paginator.num_pages }}</span>{% if pg.has_next %}<a class="btn" href="?page={{ pg.next_page_number }}{% if keep %}&{{ keep }}{% endif %}">Older ›</a>{% endif %}</div>{% endif %}
-<p class="note">Exports are recorded in this log too.</p>
+<p class="note">Exports are recorded in this log too. · <a href="{% url 'notifications_log' %}">Email notification history ›</a></p>
 </div>
 {% endblock %}

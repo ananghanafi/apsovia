@@ -171,3 +171,20 @@ RESET_DELAY_MINUTES = int(os.getenv('RESET_DELAY_MINUTES', '60'))
 # Per-IP limit on failed sign-in / MFA / reset attempts, across all usernames.
 LOGIN_IP_MAX_ATTEMPTS = int(os.getenv('LOGIN_IP_MAX_ATTEMPTS', '20'))
 LOGIN_IP_WINDOW_MINUTES = int(os.getenv('LOGIN_IP_WINDOW_MINUTES', '15'))
+
+# ---------------------------------------------------------------- email (Critical incident notifications)
+# SMTP server used for Critical security notifications (soc/notify.py). Empty EMAIL_HOST = not configured:
+# notifications are still recorded in PostgreSQL with status "failed: SMTP is not configured".
+EMAIL_BACKEND = os.getenv('EMAIL_BACKEND', 'django.core.mail.backends.smtp.EmailBackend')
+EMAIL_HOST = os.getenv('EMAIL_HOST', '')
+EMAIL_PORT = int(os.getenv('EMAIL_PORT', '587'))
+EMAIL_HOST_USER = os.getenv('EMAIL_HOST_USER', '')
+EMAIL_HOST_PASSWORD = os.getenv('EMAIL_HOST_PASSWORD', '')
+EMAIL_USE_TLS = os.getenv('EMAIL_USE_TLS', '1') == '1'
+EMAIL_USE_SSL = os.getenv('EMAIL_USE_SSL', '0') == '1'
+EMAIL_TIMEOUT = int(os.getenv('EMAIL_TIMEOUT', '15'))
+DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', EMAIL_HOST_USER or 'apsovia@localhost')
+# Comma-separated recipients of Critical incident emails.
+NOTIFY_CRITICAL_EMAILS = os.getenv('NOTIFY_CRITICAL_EMAILS', '')
+# Base URL used for the "Open the incident" link in emails.
+APSOVIA_BASE_URL = os.getenv('APSOVIA_BASE_URL', 'http://localhost:8080')

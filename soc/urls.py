@@ -30,6 +30,7 @@ urlpatterns = [
     path("ir/", v.ir, name="ir"),
     path("audit/", v.audit, name="audit"),
     path("audit/export/", v.audit_export, name="audit_export"),
+    path("audit/notifications/", v.notifications_log, name="notifications_log"),
     path("api/act/", v.act, name="act"),
     path("api/tick/", v.tick, name="tick"),
     path("partials/notifications/", v.notifications, name="notifications"),

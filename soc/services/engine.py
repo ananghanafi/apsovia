@@ -121,7 +121,8 @@ def build_event(ev, t=None, **o):
     src, sev = EVD[ev]
     e = SecurityEvent(t=t or now(), ev=ev, src=src, sev=sev, ip=o.get("ip", ""), user=o.get("user", ""),
                       host=o.get("host", ""), cc=o.get("cc", "ID"), port=o.get("port", 0), n=o.get("n", 1),
-                      x=o.get("x", 0), fl=o.get("fl", {}), msg=o.get("msg", ""), blocked=ev in BLOCK_EVENTS)
+                      x=o.get("x", 0), fl=o.get("fl", {}), msg=o.get("msg", ""), blocked=ev in BLOCK_EVENTS,
+                      dst_ip=o.get("dst_ip", ""), origin=o.get("origin", "simulated"))
     return e
 
 
@@ -441,13 +442,13 @@ def mk_tasks(inc, st=0, part=0):
 
 
 def new_inc(title, sev, owner=C.OWN[0], auto=False, ack=None, assets=None, iocs=None, tech=None, code=None,
-            st=0, part=0, created=None, impact=None, closed=None, pir=None, b_resp=False, timeline=None):
+            st=0, part=0, created=None, impact=None, closed=None, pir=None, b_resp=False, timeline=None, origin="simulated"):
     if not code:
         code = "INC-%d" % Counter.next("inc", 5000)
     assets = assets or []
     inc = Incident.objects.create(code=code, title=title, sev=sev, stage=st, owner=owner, created=created or now(), ack=ack,
                                   closed=closed, assets=assets, iocs=iocs or [], tech=tech or [], auto=auto, pir=pir, b_resp=b_resp,
-                                  impact=impact or {"u": "—", "s": len(assets), "d": "Not yet assessed"})
+                                  impact=impact or {"u": "—", "s": len(assets), "d": "Not yet assessed"}, origin=origin)
     mk_tasks(inc, st, part)
     if timeline:
         TimelineEntry.objects.bulk_create([TimelineEntry(incident=inc, t=now() - timedelta(minutes=m), ty=ty, by=by, tx=tx) for m, ty, by, tx in timeline])
@@ -470,6 +471,15 @@ def link_ra(a):
     ResponseAction.objects.filter(alert=a).update(incident=a.incident)
 
 
+def notify_critical(inc, a):
+    """Queue the Critical email (only real, ingested detections; deduplicated per incident).
+    Only the engine calls this: analyst-made incidents or hand-set severities never notify."""
+    from soc import notify
+    n = notify.critical_incident(inc, a)
+    if n:
+        tl(inc, "sys", f"Critical notification queued to {', '.join(n.recipients) or 'no recipients'}")
+
+
 def inc_ingest(a, flashes):
     sv = a.severity
     if sv not in ("Critical", "High"):
@@ -488,19 +498,24 @@ def inc_ingest(a, flashes):
             op.assets.append(a.asset)
         if not any(x.get("v") == a.ip for x in op.iocs):
             op.iocs.append({"t": "IP", "v": a.ip})
-        op.save(update_fields=["assets", "iocs"])
+        if a.origin == "ingested":
+            op.origin = "ingested"
+        op.save(update_fields=["assets", "iocs", "origin"])
         tl(op, "alert", f"Alert {a.code} correlated: {a.title}")
         if C.SEVR[sv] > C.SEVR[op.sev]:
             op.sev = sv
             op.save(update_fields=["sev"])
             tl(op, "sla", f"Severity automatically raised to {sv} (SLA recalculated)")
+            notify_critical(op, a)
     elif sv == "Critical" or random.random() < .5:
-        n = new_inc(a.title, sv, auto=True, assets=[a.asset], iocs=[{"t": "IP", "v": a.ip}], tech=[a.technique])
+        n = new_inc(a.title, sv, auto=True, assets=[a.asset], iocs=[{"t": "IP", "v": a.ip}], tech=[a.technique],
+                    origin=a.origin)
         a.incident = n
         a.save(update_fields=["incident"])
         link_ra(a)
         tl(n, "alert", f"Alert {a.code} triggers incident creation")
         flashes.append(f"New incident {n.code} created automatically")
+        notify_critical(n, a)
 
 
 def inc_up(a, sv, flashes):
@@ -509,6 +524,7 @@ def inc_up(a, sv, flashes):
         i.sev = sv
         i.save(update_fields=["sev"])
         tl(i, "sla", f"Severity automatically raised to {sv} ({a.code} increased)")
+        notify_critical(i, a)
     elif not i and sv in ("High", "Critical"):
         inc_ingest(a, flashes)
 
@@ -646,6 +662,11 @@ def resp_tick(n):
 
 
 # ------------------------------------------------------------------ engine core
+def _evidence_origin(ids):
+    from soc.notify import evidence_origin
+    return evidence_origin(ids)
+
+
 def fire(m, f, n, ctx, backfill=False):
     M = C.ATK[m]
     ex = next((a for a in ctx["recent"] if a.rule == M["rid"] and any(i in a.ev_ids for i in f["ids"])), None)
@@ -653,6 +674,7 @@ def fire(m, f, n, ctx, backfill=False):
         changed = False
         if len(f["ids"]) >= len(ex.ev_ids) and set(f["ids"]) != set(ex.ev_ids):
             ex.ev_ids, changed = f["ids"], True
+            ex.origin = _evidence_origin(ex.ev_ids)
         ex.evn = len(ex.ev_ids)
         if C.SEVR[f["sev"]] > C.SEVR[ex.severity]:
             ex.severity, ex.crit, changed = f["sev"], f["why"], True
@@ -665,14 +687,15 @@ def fire(m, f, n, ctx, backfill=False):
                 inc_up(ex, f["sev"], ctx["flashes"])
             gen_acts(ex, n, backfill)
         elif changed:
-            ex.save(update_fields=["ev_ids", "evn"])
+            ex.save(update_fields=["ev_ids", "evn", "origin"])
         return
     tp = [M["ttl"], f["sev"], M["tac"], M["mt"] + " " + M["mn"], M["ow"], M["iso"], M["nist"], M["cis"], M["rs"][0][1]]
     a = Alert.objects.create(code="ALR-%d" % Counter.next("alr", 1000), t=n, title=tp[0], severity=tp[1], tactic=tp[2],
                              technique=tp[3], owasp=tp[4], iso=tp[5], nist=tp[6], cis=tp[7], response=tp[8], asset=f["asset"],
                              ip=f.get("ip") or hip(f.get("host") or f["ent"]), user=f.get("user", ""), host=f.get("host", ""),
                              entity=f["ent"], rule=M["rid"], method=m, crit=f["why"], ev_ids=f["ids"], evn=len(f["ids"]),
-                             t_event=f["t0"], hist=[[int(n.timestamp() * 1000), f["sev"]]], read=backfill)
+                             t_event=f["t0"], hist=[[int(n.timestamp() * 1000), f["sev"]]], read=backfill,
+                             origin=_evidence_origin(f["ids"]))
     ctx["recent"].insert(0, a)
     Counter.add("fired")
     DetectionRule.objects.filter(idx=m).update(last=n)

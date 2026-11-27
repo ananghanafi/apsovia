@@ -20,6 +20,9 @@ def _no_mfa_policy():
     Setting.put("zt", z)
 
 
+from django.test import override_settings  # noqa: E402
+from soc import catalog as C  # noqa: E402
+
 class SocTests(TestCase):
     @classmethod
     def setUpTestData(cls):
@@ -950,3 +953,116 @@ class StaleSessionTests(TestCase):
         self._closed_browser_session()
         housekeeping(force=True)
         self.assertFalse(LoginSession.objects.exists())
+
+
+class CriticalEmailTests(TestCase):
+    """Critical incident email: only real (ingested) detections, Critical only, once per incident."""
+
+    @classmethod
+    def setUpTestData(cls):
+        call_command("seed_demo", verbosity=0)
+        _no_mfa_policy()
+        from django.contrib.auth.models import User
+        cls.adm = User.objects.create_superuser("adm", password="x")
+
+    def attack(self, level="Critical", origin="ingested", ip="198.18.0.10", dst="10.10.1.5", method=0, mix=False):
+        """Feed one brute-force scenario through the real detection pipeline."""
+        from soc.models import Counter
+        steps = E.spec(method, C.SEVR[level])
+        t0 = E.now() - E.timedelta(seconds=30)
+        objs = []
+        for k, (off, ev, o) in enumerate(steps):
+            o = dict(o, ip=ip, dst_ip=dst, origin=("simulated" if mix and k == 0 else origin))
+            objs.append(E.finalize(E.build_event(ev, t0 + off * E.ms, **o), set()))
+        SecurityEvent.objects.bulk_create(objs)
+        Counter.add("evn", len(objs))
+        E.run_engine(E.now())
+        return Alert.objects.filter(ip=ip).order_by("-t").first()
+
+    def logs(self):
+        from soc.models import NotificationLog
+        return NotificationLog.objects.filter(kind="critical_incident")
+
+    @override_settings(NOTIFY_CRITICAL_EMAILS="aliapatriciaaa@gmail.com")
+    def test_real_critical_incident_queues_one_email_with_db_facts(self):
+        a = self.attack()
+        self.assertEqual((a.severity, a.origin), ("Critical", "ingested"))
+        self.assertEqual(self.logs().count(), 1)
+        n = self.logs().get()
+        i = a.incident
+        self.assertEqual(n.incident, i)
+        self.assertEqual(n.subject, f"[APSOVIA] CRITICAL SECURITY ALERT — {a.title}")
+        self.assertEqual(n.recipients, ["aliapatriciaaa@gmail.com"])
+        for k, v in [("Incident ID", i.code), ("Source IP", "198.18.0.10"), ("Destination IP", "10.10.1.5"),
+                     ("Detection Rule", "R-1001"), ("Affected Asset", a.asset), ("Recommended Actions", "Block source IP")]:
+            self.assertIn(k, n.body)
+            self.assertIn(v, n.body)
+        self.assertIn(a.crit, n.body)
+
+    def test_deduplicated_per_incident(self):
+        a = self.attack()
+        E.run_engine(E.now())
+        from soc import notify
+        self.assertIsNone(notify.critical_incident(a.incident, a))  # same incident again: nothing new
+        self.assertEqual(self.logs().count(), 1)
+
+    def test_simulated_or_mixed_evidence_never_emails(self):
+        self.assertEqual(self.attack(origin="simulated", ip="198.18.0.20").severity, "Critical")
+        a = self.attack(mix=True, ip="198.18.0.21")
+        self.assertEqual(a.origin, "simulated")  # one simulated event taints the evidence
+        call_command("run_engine", once=True)  # demo traffic + simulator
+        E.launch(0, "Critical")
+        E.run_engine(E.now() + E.timedelta(seconds=5))
+        self.assertEqual(self.logs().count(), 0)
+
+    def test_high_and_lower_never_email(self):
+        for lv, ip in (("High", "198.18.0.30"), ("Medium", "198.18.0.31"), ("Low", "198.18.0.32")):
+            self.attack(level=lv, ip=ip)
+        self.assertEqual(self.logs().count(), 0)
+
+    def test_manual_severity_or_manual_incident_never_emails(self):
+        a = self.attack(level="High", ip="198.18.0.40")
+        self.client.force_login(self.adm)
+        if a.incident:
+            self.client.post("/api/act/", json.dumps({"k": "isev", "i": a.incident.code, "v": "Critical"}),
+                             content_type="application/json")
+        self.client.post("/api/act/", json.dumps({"k": "inew", "v": "Critical"}), content_type="application/json")
+        self.assertEqual(self.logs().count(), 0)
+
+    @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend", EMAIL_HOST="smtp.test",
+                       NOTIFY_CRITICAL_EMAILS="aliapatriciaaa@gmail.com", DEFAULT_FROM_EMAIL="apsovia@test")
+    def test_delivery_records_sent(self):
+        from django.core import mail
+        from soc import notify
+        self.attack()
+        self.assertEqual(notify.deliver_due(), 1)
+        n = self.logs().get()
+        self.assertEqual((n.status, n.attempts), ("sent", 1))
+        self.assertIsNotNone(n.sent_at)
+        self.assertEqual(len(mail.outbox), 1)
+        m = mail.outbox[0]
+        self.assertEqual(m.to, ["aliapatriciaaa@gmail.com"])
+        self.assertTrue(m.subject.startswith("[APSOVIA] CRITICAL SECURITY ALERT — "))
+        self.assertIn("text/html", [t for _, t in m.alternatives])
+        self.assertEqual(notify.deliver_due(), 0)  # never sent twice
+
+    @override_settings(EMAIL_HOST="", NOTIFY_CRITICAL_EMAILS="aliapatriciaaa@gmail.com")
+    def test_failure_is_logged_retried_then_final(self):
+        from django.utils import timezone
+        from soc import notify
+        self.attack()
+        n = self.logs().get()
+        for k in range(5):
+            type(n).objects.filter(pk=n.pk).update(next_attempt=timezone.now())
+            notify.deliver_due()
+        n.refresh_from_db()
+        self.assertEqual((n.status, n.attempts), ("failed", 5))
+        self.assertEqual(len(n.errors), 5)
+        self.assertIn("SMTP is not configured", n.errors[-1][1])
+
+    def test_history_page(self):
+        self.attack()
+        self.client.force_login(self.adm)
+        r = self.client.get("/audit/notifications/")
+        self.assertContains(r, "Email Notification History")
+        self.assertContains(r, self.logs().get().incident.code)

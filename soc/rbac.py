@@ -7,7 +7,7 @@ PAGE_RES = {
     "intel": "SIEM", "mitre": "SIEM",
     "alerts": "Alert", "cases": "Alert", "resp": "Alert", "verify": "Alert", "ir": "Alert", "notifications": "Alert",
     "fw": "Firewall", "dlp": "DLP", "vuln": "Vuln", "iam": "IAM",
-    "risk": "Audit", "std": "Audit", "audit": "Audit", "audit_export": "Audit",
+    "risk": "Audit", "std": "Audit", "audit": "Audit", "audit_export": "Audit", "notifications_log": "Audit",
 }
 TAB_RES = dict(PAGE_RES, std0="Audit", std1="Audit", std2="Audit", std3="Audit")
 

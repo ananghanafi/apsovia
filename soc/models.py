@@ -10,6 +10,9 @@ from soc.crypto import EncryptedCharField
 from django.utils import timezone
 
 SEVERITIES = ["Critical", "High", "Medium", "Low"]
+# Where data came from. Only "ingested" (real log sources) may ever trigger external notifications.
+ORIGINS = [("simulated", "Simulated / demo"), ("ingested", "Ingested from a real log source")]
+
 SEV_RANK = {"Low": 0, "Medium": 1, "High": 2, "Critical": 3}
 
 
@@ -68,6 +71,8 @@ class SecurityEvent(models.Model):
     fl = models.JSONField(default=dict, blank=True)
     blocked = models.BooleanField(default=False)
     msg = models.TextField()
+    dst_ip = models.CharField(max_length=64, blank=True)  # destination IP when the log source provides it
+    origin = models.CharField(max_length=10, choices=ORIGINS, default="simulated", db_index=True)
 
     class Meta:
         ordering = ["-t", "-id"]
@@ -98,6 +103,8 @@ class Incident(models.Model):
     auto = models.BooleanField(default=False)
     pir = models.JSONField(null=True, blank=True)
     updated = models.DateTimeField(auto_now=True)
+
+    origin = models.CharField(max_length=10, choices=ORIGINS, default="simulated")
 
     class Meta:
         ordering = ["-created"]
@@ -134,6 +141,7 @@ class Alert(models.Model):
     hist = models.JSONField(default=list)
     incident = models.ForeignKey(Incident, null=True, blank=True, on_delete=models.SET_NULL, related_name="alerts")
     read = models.BooleanField(default=False)
+    origin = models.CharField(max_length=10, choices=ORIGINS, default="simulated")  # "ingested" only if all evidence is
 
     class Meta:
         ordering = ["-t", "-id"]
@@ -455,3 +463,29 @@ class AlertRead(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["user", "alert"], name="uniq_alert_read")]
+
+
+
+class NotificationLog(models.Model):
+    """Every external notification APSOVIA tries to send: what, to whom, and whether it arrived.
+
+    dedup_key is unique, so one incident can never produce the same notification twice."""
+    STATUSES = [("pending", "Pending"), ("sending", "Sending"), ("sent", "Sent"), ("failed", "Failed")]
+    dedup_key = models.CharField(max_length=128, unique=True)
+    channel = models.CharField(max_length=16, default="email")
+    kind = models.CharField(max_length=32)  # critical_incident | smtp_test
+    incident = models.ForeignKey(Incident, null=True, blank=True, on_delete=models.SET_NULL, related_name="notifications")
+    alert = models.ForeignKey(Alert, null=True, blank=True, on_delete=models.SET_NULL, related_name="notifications")
+    recipients = models.JSONField(default=list)
+    subject = models.CharField(max_length=255)
+    body = models.TextField()
+    status = models.CharField(max_length=10, choices=STATUSES, default="pending", db_index=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    created = models.DateTimeField(default=timezone.now, db_index=True)  # when the engine confirmed the trigger
+    next_attempt = models.DateTimeField(default=timezone.now)
+    last_attempt = models.DateTimeField(null=True, blank=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+    errors = models.JSONField(default=list)  # [[iso time, message], ...]
+
+    class Meta:
+        ordering = ["-created"]

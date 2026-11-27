@@ -888,6 +888,19 @@ def audit(request):
                 keep=keep)
 
 
+def notifications_log(request):
+    """History of external notifications (Critical incident emails, SMTP tests) with delivery status."""
+    from soc.models import NotificationLog
+    qs = NotificationLog.objects.select_related("incident")
+    st = request.GET.get("status", "")
+    if st in dict(NotificationLog.STATUSES):
+        qs = qs.filter(status=st)
+    pg = Paginator(qs, 50).get_page(request.GET.get("page"))
+    from soc import notify
+    return page(request, "audit", tpl="notifications", pg=pg, st=st, statuses=NotificationLog.STATUSES,
+                smtp=bool(settings.EMAIL_HOST), rcpt=notify.recipients())
+
+
 def audit_export(request):
     """CSV export of the filtered audit log (cells are guarded against spreadsheet formula injection)."""
     import csv

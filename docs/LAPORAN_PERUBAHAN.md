@@ -2,7 +2,7 @@
 
 **Tanggal:** 26 November 2026
 **Cakupan:** semua perubahan setelah konsol SOC selesai dibangun ulang dengan Django + PostgreSQL.
-**Status uji:** 70 tes otomatis lulus (`python manage.py test soc`), termasuk uji browser.
+**Status uji:** 78 tes otomatis lulus (`python manage.py test soc`), termasuk uji browser.
 
 **Pembaruan terbaru:** bagian 11, yaitu perbaikan nomor 1–4 dari screening ketiga dan penghapusan backup lama yang tidak terenkripsi.
 
@@ -239,6 +239,33 @@ Dicek dengan screenshot dalam tiga keadaan: desktop lebar, desktop ciut, dan mob
 - My Account dan IAM hanya menampilkan sesi yang benar-benar aktif.
 
 **Juga:** ikon profil sekarang hanya menampilkan huruf pertama username (commit `dc23dc5`).
+
+---
+
+## 15. Notifikasi email untuk incident Critical (real-time)
+
+**Audit sebelum implementasi:**
+- Semua event saat itu berasal dari simulator, `seed_demo`, atau demo, dan **belum ada jalur ingest log asli**.
+- Event belum punya penanda asal.
+- Mesin mendeteksi setiap 1 detik.
+- Incident Critical dibuat atau dinaikkan levelnya oleh mesin di 3 titik.
+- IP tujuan tidak tersimpan.
+- SMTP belum ada.
+
+**Yang dibangun:**
+- **Penanda asal** (`origin`) di event, alert, dan incident: `simulated` atau `ingested`. Semua data lama ditandai `simulated`. Alert hanya dianggap asli kalau **semua** event buktinya asli. Kolom baru `dst_ip` diisi oleh sumber log.
+- **Pemicu** hanya dari mesin, di 3 titik tersebut, dan hanya untuk **Critical** yang **asli**. Incident buatan analis atau severity yang diubah manual tidak memicu email. Severity High, Medium, Low, dan Informational tidak pernah mengirim email.
+- **Deduplikasi:** kunci unik `email:critical:<incident>`, jadi satu incident menghasilkan satu email.
+- **Isi email** diambil dari PostgreSQL: Incident ID, Attack Type, Source IP, Destination IP, Detection Time, Detection Rule, Affected Asset, Threat Description, bukti, dan Recommended Actions. Subjeknya `[APSOVIA] CRITICAL SECURITY ALERT — {Attack Type}`, dalam format teks dan HTML.
+- **Pengiriman:** thread terpisah di `run_engine`, sehingga SMTP yang lambat tidak menahan deteksi. Percobaan gagal diulang setelah 1, 5, 15, dan 60 menit, lalu dinyatakan gagal permanen.
+- **Riwayat** (status, jumlah percobaan, waktu, dan semua error) tersimpan di tabel `NotificationLog`, dan ditampilkan di **Audit Log → Email notification history**.
+- **`python manage.py notify_test`** untuk menguji SMTP. Email tes diberi label jelas sebagai tes, bukan peringatan.
+
+**Waktu:** near-real-time, bukan push instan. Mesin dan pengirim masing-masing memeriksa setiap 1 detik, jadi email biasanya keluar sekitar 1–2 detik setelah event pemicu tersimpan. Setelah itu, kecepatan sampainya tergantung server SMTP.
+
+**Status saat ini:** 0 email terkirim, dan itu memang benar karena 0 event asli. Email baru akan terkirim setelah (1) jalur ingest log asli dibangun dan (2) SMTP dikonfigurasi di `.env`.
+
+**Catatan audit:** untuk alert **High** (bukan Critical), mesin masih memutuskan secara **acak (50%)** apakah membuat incident baru. Ini sisa perilaku demo. Tidak memengaruhi email Critical, tapi harus dibuat deterministik sebelum data asli masuk.
 
 ---
 
