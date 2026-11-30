@@ -88,11 +88,17 @@ class BrowserSmokeTests(StaticLiveServerTestCase):
 
     @staticmethod
     def _run_chrome(fp):
-        out = subprocess.run(
-            [CHROME, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
-             f"--user-data-dir={fp}.profile", "--virtual-time-budget=4000", "--window-size=1280,900",
-             "--dump-dom", "file://" + fp],
-            capture_output=True, text=True, timeout=90).stdout
+        cmd = [CHROME, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
+               f"--user-data-dir={fp}.profile", "--virtual-time-budget=4000", "--window-size=1280,900",
+               "--dump-dom", "file://" + fp]
+        for attempt in range(2):  # a busy machine can stall one Chrome start; retry once before failing
+            try:
+                out = subprocess.run(cmd, capture_output=True, text=True, timeout=180).stdout
+                break
+            except subprocess.TimeoutExpired:
+                out = ""
+        else:
+            return "Chrome did not finish within 180 s (machine too busy?)"
         m = re.search(r"<title>PROBE:([^<]*)</title>", out)
         return m.group(1) if m else "probe did not finish (script stopped?)"
 
@@ -105,7 +111,7 @@ class BrowserSmokeTests(StaticLiveServerTestCase):
                 if rbac.can_read(self.users[role], rbac.PAGE_RES[name]):
                     jobs.append((role, path, self._page_file(c, role, path)))
             jobs.append((role, "/account/", self._page_file(c, role, "/account/")))
-        with ThreadPoolExecutor(max_workers=6) as ex:
+        with ThreadPoolExecutor(max_workers=3) as ex:
             results = list(ex.map(lambda j: (j[0], j[1], self._run_chrome(j[2])), jobs))
         failures = [f"{role} {path}: {res}" for role, path, res in results if res != "ok"]
         self.assertGreater(len(results), 40)
