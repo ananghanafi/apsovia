@@ -1,0 +1,221 @@
+"""UAT scenarios (test plan items 1 and 2), run against a throw-away test database.
+
+1. Per role: the real day-to-day flows of Admin, Analyst, SOC Lead, and what Engineer / Viewer / Vendor may and may not do.
+2. All 10 attack methods x 4 severity levels, end to end, started the way a user does it (Threat Incident -> Simulate):
+   alert severity matches the rule condition, High/Critical create an incident, the proposed actions are right,
+   actions run (approval where needed), verification passes, and the incident report can be produced.
+
+    python manage.py test soc.tests_uat -v 2
+"""
+import json
+import os
+from datetime import timedelta
+
+from django.contrib.auth.models import User
+from django.db.models import F
+from django.test import Client, TestCase, override_settings
+
+from soc import catalog as C
+from soc.models import (Alert, AuditLog, BlockedIP, Incident, Profile, ResponseAction, SecurityEvent, Setting)
+from soc.services import engine as E
+
+
+def mk(username, role, lead=False):
+    u = User.objects.create_user(username, password="Uat-pass-123!")
+    Profile.objects.create(user=u, role=role, soc_lead=lead)
+    c = Client()
+    c.force_login(u)
+    return u, c
+
+
+def act(c, **d):
+    r = c.post("/api/act/", json.dumps(d), content_type="application/json")
+    return r.status_code, (r.json() if r.headers.get("Content-Type", "").startswith("application/json") else {})
+
+
+class Base(TestCase):
+    def setUp(self):
+        Setting.put("zt", {"mfaAll": False, "mfaAdm": False})
+        E.ensure_rules()
+        self.admin, self.ca = mk("uat_admin", "Admin", lead=True)
+        self.analyst, self.cn = mk("uat_analyst", "Analyst")
+        self.lead, self.cl = mk("uat_lead", "Analyst", lead=True)
+
+    def attack(self, m, lv, c=None):
+        """Start a scenario from Threat Incident like a user, then let the engine see all of its events."""
+        code, out = act(c or self.ca, k="sim", m=m, lv=lv)
+        self.assertEqual(code, 200, out)
+        self.assertTrue(out.get("ok"), out)
+        # The scenario's events are spread over the next ~3 s; move them 30 s back so the engine and the
+        # analyst act after the attack, as they do in real use (not within the same millisecond).
+        SecurityEvent.objects.update(t=F("t") - timedelta(seconds=30))
+        n = E.now()
+        E.run_engine(n)
+        return n
+
+
+@override_settings(DEMO_MODE=True)
+class AttackEndToEnd(Base):
+    """Item 2: every method at every level."""
+
+    def reset_world(self):
+        ResponseAction.objects.all().delete()
+        Alert.objects.all().delete()
+        Incident.objects.all().delete()
+        SecurityEvent.objects.all().delete()
+        BlockedIP.objects.all().delete()
+
+    def test_all_ten_methods_at_every_level(self):
+        results = []
+        for m, M in enumerate(C.ATK):
+            for lv in C.SEVN:
+                with self.subTest(method=M["n"], level=lv):
+                    self.reset_world()
+                    self.attack(m, lv)
+                    alerts = list(Alert.objects.filter(rule=M["rid"]))
+                    self.assertTrue(alerts, f"{M['rid']} {lv}: no alert")
+                    a = max(alerts, key=lambda x: C.SEVR[x.severity])
+                    # 1. severity matches the rule condition for that level
+                    self.assertEqual(a.severity, lv, f"{M['rid']} {lv}: alert is {a.severity} ({a.crit})")
+                    self.assertTrue(a.crit, "alert explains why it got its severity")
+                    # 2. incident only for High / Critical
+                    if lv in ("High", "Critical"):
+                        self.assertIsNotNone(a.incident, f"{M['rid']} {lv}: no incident")
+                    else:
+                        self.assertIsNone(a.incident, f"{M['rid']} {lv}: unexpected incident")
+                    # 3. proposed actions
+                    keys = [x.key for x in ResponseAction.objects.filter(alert__rule=M["rid"]).order_by("pk")]
+                    want = [] if lv == "Low" else [M["rs"][0][0]] if lv == "Medium" else [r[0] for r in M["rs"]]
+                    self.assertEqual(sorted(set(keys)), sorted(set(want)), f"{M['rid']} {lv}: actions")
+                    for x in ResponseAction.objects.filter(alert__rule=M["rid"]):
+                        spec_ = next(r for r in M["rs"] if r[0] == x.key)
+                        self.assertEqual(x.needs_approval, bool(spec_[3]))
+                        self.assertEqual(x.status, "Awaiting approval" if spec_[3] else "Recommended")
+                    # 4. run them: analyst executes, SOC Lead approves the risky ones; then verify
+                    for x in ResponseAction.objects.filter(alert__rule=M["rid"]):
+                        if x.needs_approval:
+                            code, _ = act(self.cn, k="apv", a=x.code)
+                            self.assertEqual(code, 403, "an analyst without SOC Lead must not approve")
+                            act(self.cl, k="apv", a=x.code)
+                        else:
+                            act(self.cn, k="exe", a=x.code)
+                        x.refresh_from_db()
+                        self.assertEqual(x.status, "Executed", f"{x.code} {x.key}: {x.status}")
+                        act(self.cn, k="ver", a=x.code)
+                        x.refresh_from_db()
+                        self.assertEqual(x.status, "Verified", f"{x.code} {x.key}: {x.verify}")
+                    # 5. report
+                    if a.incident:
+                        r = self.ca.get(f"/verify/?rep={a.incident.code}&on=1")
+                        self.assertEqual(r.status_code, 200)
+                        self.assertIn(a.incident.code, r.content.decode())
+                    results.append((M["rid"], M["n"], lv, a.severity, a.incident.code if a.incident else "-", ",".join(keys) or "-",
+                                    ",".join(sorted({x.status for x in ResponseAction.objects.filter(alert__rule=M["rid"])})) or "-"))
+        self.assertEqual(len(results), 40)
+        if os.environ.get("UAT_REPORT"):
+            for r in results:
+                print("UAT|" + "|".join(map(str, r)))
+
+    def test_simulated_attacks_never_email(self):
+        from soc.models import NotificationLog
+        self.attack(0, "Critical")
+        self.assertFalse(NotificationLog.objects.exists())
+
+
+@override_settings(DEMO_MODE=True)
+class RoleScenarios(Base):
+    """Item 1: what each role does in practice."""
+
+    def test_admin_accounts_protected_list_observation(self):
+        code, out = act(self.ca, k="acct_new", nu="uat_newbie", nr="Viewer")
+        self.assertTrue(out.get("ok"), out)
+        u = User.objects.get(username="uat_newbie")
+        self.assertTrue(u.soc.must_change_password, "new account must change the password at first sign-in")
+        act(self.ca, k="acct_pwreset", a=u.pk)
+        u.soc.refresh_from_db()
+        self.assertTrue(u.soc.must_change_password)
+        code, out = act(self.ca, k="prot_save", pips="10.0.0.0/8\n203.0.113.10", phosts="db-core-02", paccts="ceo")
+        self.assertTrue(out.get("ok"), out)
+        from soc import protect
+        self.assertTrue(protect.ip_protected("10.1.2.3"))
+        code, out = act(self.ca, k="obs_toggle")
+        from soc import guard
+        self.assertTrue(guard.observing())
+        act(self.ca, k="obs_toggle")
+        self.assertFalse(guard.observing())
+        self.assertTrue(AuditLog.objects.filter(action__icontains="Protected list updated").exists())
+
+    def test_protected_ip_is_never_blocked(self):
+        act(self.ca, k="prot_save", pips="198.51.100.0/24", phosts="", paccts="")
+        code, out = act(self.ca, k="blkip", a="198.51.100.7")
+        self.assertFalse(BlockedIP.objects.filter(ip="198.51.100.7").exists(), out)
+
+    def test_analyst_handles_an_incident_from_alert_to_close_and_reopen(self):
+        self.attack(0, "Critical")
+        a = Alert.objects.filter(rule="R-1001").order_by("-t").first()
+        i = a.incident
+        self.assertTrue(act(self.cn, k="ast", a=a.code, v="Investigation")[1]["ok"])
+        self.assertTrue(act(self.cn, k="iack", i=i.code)[1]["ok"])
+        self.assertTrue(act(self.cn, k="inote", i=i.code, inote="Checked VPN logs, source is external.")[1]["ok"])
+        for stage in range(5):
+            i.refresh_from_db()
+            if stage == 4:
+                code, out = act(self.cn, k="iadv", i=i.code)
+                self.assertFalse(out.get("ok"), "closing without a PIR must be refused")
+                self.assertTrue(act(self.cn, k="ipir", i=i.code, pirl="Enforce MFA on VPN.", pirrc=C.RC[1])[1]["ok"])
+            for t in i.tasks.filter(phase=i.stage, done=False):
+                act(self.cn, k="itask", i=i.code, a=t.order)
+            code, out = act(self.cn, k="iadv", i=i.code)
+            self.assertTrue(out.get("ok"), out)
+        i.refresh_from_db()
+        self.assertEqual(i.stage, 5)
+        code, out = act(self.cn, k="ireopen", i=i.code, rr="short")
+        self.assertFalse(out.get("ok"), "reopen needs a reason")
+        self.assertTrue(act(self.cn, k="ireopen", i=i.code, rr="New login from same IP after closure")[1]["ok"])
+        i.refresh_from_db()
+        self.assertEqual((i.stage, i.reopened), (1, 1))
+
+    def test_analyst_false_positive_withdraws_actions(self):
+        self.attack(1, "High")
+        a = Alert.objects.filter(rule="R-1002").first()
+        self.assertFalse(act(self.cn, k="afp", a=a.code, fpr="pentest")[1].get("ok"), "reason too short")
+        self.assertTrue(act(self.cn, k="afp", a=a.code, fpr="Authorised pentest by vendor X, ticket 42")[1]["ok"])
+        self.assertFalse(a.actions.filter(status__in=["Recommended", "Awaiting approval"]).exists())
+
+    def test_soc_lead_approve_reject_and_breaker(self):
+        self.attack(0, "High")
+        pend = list(ResponseAction.objects.filter(status="Awaiting approval"))
+        self.assertGreaterEqual(len(pend), 2)
+        self.assertEqual(act(self.cn, k="apv", a=pend[0].code)[0], 403)
+        act(self.cl, k="apv", a=pend[0].code)
+        act(self.cl, k="rej", a=pend[1].code)
+        pend[0].refresh_from_db()
+        pend[1].refresh_from_db()
+        self.assertEqual((pend[0].status, pend[1].status), ("Executed", "Rejected"))
+        from soc import guard
+        guard.trip("block", ResponseAction.objects.first())
+        self.assertTrue(act(self.cl, k="breaker_reset", a="block")[1]["ok"])
+        self.assertFalse(guard.tripped("block"))
+
+    def test_other_roles_only_do_what_they_may(self):
+        _, ce = mk("uat_engineer", "Engineer")
+        _, cv = mk("uat_viewer", "Viewer")
+        _, cvend = mk("uat_vendor", "Vendor")
+        self.attack(1, "High")
+        a = Alert.objects.filter(rule="R-1002").first()
+        x = ResponseAction.objects.filter(status="Recommended").first()
+        # Engineer: firewall and vulnerabilities yes; alerts, IAM no
+        self.assertEqual(act(ce, k="blkip", a="198.18.9.9")[0], 200)
+        self.assertEqual(act(ce, k="exe", a=x.code)[0], 403)
+        self.assertEqual(act(ce, k="acct_new", nu="x_engineer", nr="Admin")[0], 403)
+        self.assertEqual(ce.get("/iam/").status_code in (302, 403), True)
+        # Viewer: read dashboards and alerts, change nothing
+        self.assertEqual(cv.get("/alerts/").status_code, 200)
+        for k, extra in (("ast", {"a": a.code, "v": "Resolved"}), ("blkip", {"a": "198.18.9.10"}), ("sim", {"m": 0, "lv": "Low"})):
+            self.assertEqual(act(cv, k=k, **extra)[0], 403, k)
+        # Vendor: vulnerabilities only, read-only
+        self.assertEqual(cvend.get("/vuln/").status_code, 200)
+        for p in ("/", "/alerts/", "/iam/", "/audit/"):
+            self.assertIn(cvend.get(p).status_code, (302, 403), p)
+        self.assertEqual(act(cvend, k="scan")[0], 403)
+        self.assertFalse(User.objects.filter(username="x_engineer").exists())
