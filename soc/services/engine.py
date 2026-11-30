@@ -780,6 +780,17 @@ def fire(m, f, n, ctx, backfill=False):
     gen_acts(a, n, backfill)
 
 
+def ensure_rules():
+    """The 10 detection rules are configuration: recreate any missing row (enabled) so an emptied table
+    can never silently switch detection off."""
+    have = set(DetectionRule.objects.values_list("idx", flat=True))
+    missing = [DetectionRule(idx=i) for i in range(len(C.ATK)) if i not in have]
+    if missing:
+        DetectionRule.objects.bulk_create(missing)
+        aud(f"Detection rules restored: {len(missing)} missing rule(s) recreated as enabled", target="detection rules")
+    return len(missing)
+
+
 def run_engine(n, events=None, ctx=None, backfill=False):
     Counter.add("eval")
     ctx = ctx or new_ctx(n)

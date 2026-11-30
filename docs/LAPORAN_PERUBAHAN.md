@@ -332,3 +332,29 @@ Hasil audit tombol tindakan menunjukkan beberapa tombol menyesatkan, tidak bisa 
 **Saat integrasi data asli:** pipeline ingest log, GeoIP, konektor aksi (firewall, EDR, AD), notifikasi, pembaruan tampilan langsung (SSE), dan tabel ringkasan dashboard. Simulator dan data `seed_demo` harus dimatikan lebih dulu.
 
 **Sebelum konsol dibuka untuk jaringan lain:** HTTPS, `DEBUG=0`, gunicorn + nginx, dan cookie aman.
+
+## 18. Tampilan saat data kosong (tanpa data dummy)
+
+Tujuan: saat data dummy dihapus dan DEMO_MODE=0, setiap halaman harus jujur. Tidak boleh ada angka karangan, dan setiap bagian yang kosong harus menjelaskan bahwa datanya belum ada.
+
+| Area | Sebelum | Sesudah |
+|---|---|---|
+| Tabel & daftar (±30 loop) | Kosong tanpa keterangan | Menampilkan pesan "No data yet." atau pesan khusus |
+| KPI & delta di dashboard | "▲ 0.0%" padahal belum ada data | "—" jika kedua periode 0, "new" jika periode sebelumnya 0 |
+| Donut | Grafik hilang saat total 0 | Cincin abu-abu tetap tampil |
+| Peta serangan | Kosong tanpa keterangan | "No attacks from outside Indonesia in the last 7 days" |
+| Grafik garis | Label sumbu Y berulang saat nilainya kecil | Minimal 4 label sumbu yang berbeda |
+| DLP "Data at rest encrypted" | Angka 100% ditulis mati di template | Dihitung dari EncryptedAsset, "—" jika belum ada aset |
+| Firewall | Grafik Mbps dibuat dari gelombang sinus, ditambah lonjakan DDoS palsu | Event per jam (allowed/blocked) dari SecurityEvent, dengan catatan bahwa Mbps butuh NetFlow/SNMP |
+| SIEM | Sumber log, EPS dan parse rate dari data seed, filter sumber ditulis mati | Diukur dari event yang benar-benar masuk; sumber dianggap senyap setelah 15 menit; parse rate "—" (belum diukur) |
+| IOC lookup | Skor reputasi dikarang dari hash | Di luar demo hanya mencocokkan ke IOC feed, selain itu "Unknown" dan dijelaskan alasannya |
+| Standards | Skor kepatuhan ditulis mati | Di luar demo "Not assessed"; di demo diberi label ilustratif |
+| Vuln patch coverage | 0% saat belum ada data | "—" (belum ada data scan) |
+| Detection rules | Tabel kosong berarti tidak ada deteksi sama sekali | `ensure_rules()` membuat ulang 10 aturan (aktif) saat engine start dan saat halaman Engine dibuka, lalu dicatat di audit |
+| Fitur khusus demo | Selalu tampil | Kartu Attack Simulation, tombol Simulate, DDoS dan Run scan, serta label "(simulated)" hanya tampil jika DEMO_MODE=1 |
+| Teks & default di kode | Teks "simulation or devices"; insiden default INC-5001 | Teks mengikuti mode; default memakai insiden terbaru yang masih aktif |
+| Security Flow trail | Kosong tanpa keterangan | Ada pesan penjelasan |
+
+Pengujian:
+- `soc/tests_empty.py` berisi 7 test: database kosong dengan DEMO_MODE=0, semua halaman 200, tidak ada angka karangan, pesan kosong tampil, aturan deteksi dipulihkan, IOC tidak dikarang, serta helper delta dan grafik. Seluruh suite 111 test lulus, termasuk smoke test browser.
+- `docs/integrasi/empty_check.py` dijalankan pada database terpisah `apsovia_emptycheck`, yang kemudian dihapus. Hasilnya: 23 halaman HTTP 200, 0 error JavaScript, dan tidak ditemukan lagi "▲ 0", "100%", INC-5001, Cloudflare atau label simulasi. Aturan deteksi dibuat ulang otomatis menjadi 10/10.

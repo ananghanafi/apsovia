@@ -152,6 +152,9 @@ class Command(BaseCommand):
         signal.signal(signal.SIGINT, _stop)
 
         self.log(f"APSOVIA engine starting (demo mode: {'on' if settings.DEMO_MODE else 'off'}). Ctrl+C stops it.")
+        with acting("system:engine"):
+            if E.ensure_rules():
+                self.log("Missing detection rules were recreated (enabled)")
         errors, waiting, had_lock = 0, False, False
         state = {"active": False}
         start_delivery_thread(lambda: state["active"], stop, self.log)

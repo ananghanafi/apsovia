@@ -27,6 +27,7 @@ def line_chart(rows, keys, labels, step, lo=0, hi=None, details=None):
     iw, ih = W - L - R, H - T - B
     if hi is None:
         hi = max([max(r[k[0]] for k in keys) for r in rows] + [0]) + 1
+        hi = max(4, math.ceil(hi / 4) * 4) if hi <= 8 else hi  # at least 4 distinct whole-number ticks
     X = lambda i: L + i * iw / n
     Y = lambda v: T + ih - (v - lo) / ((hi - lo) or 1) * ih
     s = f'<svg viewBox="0 0 {W} {H}" width="100%" role="img" aria-label="Trend chart">'
@@ -107,6 +108,8 @@ def stack_chart(rows, keys, labels, step, line=False, details=None):
 def donut(parts, ctr, sub):
     Cc, off = 2 * math.pi * 54, 0
     s = '<svg viewBox="0 0 140 140" role="img" aria-label="Donut chart">'
+    if not any(p[1] for p in parts):  # no data: keep the ring visible instead of an empty space
+        s += '<circle cx="70" cy="70" r="54" fill="none" stroke-width="16" style="stroke:var(--bd)"/>'
     for p in parts:
         ln = p[1] / 100 * Cc
         c = (f'<circle cx="70" cy="70" r="54" fill="none" stroke-width="16" style="stroke:var({p[2]})" '
@@ -186,4 +189,7 @@ def map_svg(sources):
             dot = (f'<circle cx="{x}" cy="{y}" r="11" fill="transparent" class="mhit"><title>{escape(tip)}</title></circle>'
                    f'<text x="{x}" y="{y - 13}" text-anchor="middle" font-size="9" font-weight="600" class="mlab" style="fill:var(--tx)">{escape(info["cc"])}</text>')
             s += f'<a href="{escape(info["href"])}" aria-label="{escape(tip)}. Open events">{dot}</a>' if info.get("href") else dot
+    if not sources:
+        s += ('<text x="300" y="235" text-anchor="middle" font-size="12" style="fill:var(--mu)">'
+              'No attacks from outside Indonesia in the last 7 days</text>')
     return mark_safe(s + f'<circle cx="{tx}" cy="{ty}" r="5.5" style="fill:var(--color-accent)"/><text x="{tx - 62}" y="{ty + 20}" font-size="11" font-weight="600" style="fill:var(--tx)">Data Center</text></svg>')

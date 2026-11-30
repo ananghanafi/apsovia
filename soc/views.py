@@ -98,6 +98,15 @@ def _pct(a, b):
     return round(abs(a - b) / b * 100, 1) if b else 0.0
 
 
+def _delta(last, prev):
+    """Change vs the previous period. 'flat' = nothing to compare (both zero), 'new' = nothing before."""
+    if not last and not prev:
+        return {"txt": "—", "up": False, "flat": True}
+    if not prev:
+        return {"txt": "new", "up": True, "flat": False}
+    return {"txt": f"{_pct(last, prev)}%", "up": last >= prev, "flat": False}
+
+
 # Dashboard KPI cards: category -> event filter (also used by the Events page "ek" filter).
 KPI_Q = {
     # Same definition as "Blocked" in Total Security Events: every event a defence stopped.
@@ -144,7 +153,8 @@ def dashboard(request):
         href = None
         if rbac.can_read(request.user, rbac.TAB_RES[href_tab]):
             href = reverse(href_tab) + (f"?ek={k}&t0={int(d7.timestamp())}&t1={int(n.timestamp())}" if href_tab == "events" else "")
-        kpis.append({"title": title, "v": total, "delta": f"{_pct(last, prev)}%", "up": last >= prev, "color": color,
+        dl = _delta(last, prev)
+        kpis.append({"title": title, "v": total, "delta": dl["txt"], "up": dl["up"], "flat": dl["flat"], "color": color,
                      "today": today, "foot": foot, "href": href, "tip": tip,
                      "spark": CH.spark(sp if any(sp) else [0, 0], color)})
     # attacks over time (42 x 4h)
@@ -217,8 +227,8 @@ def dashboard(request):
                 kpis=kpis, attacks=CH.stack_chart(A24, AK, AL, 6, True, details=AD), attacks_lg=CH.legend(AK + [["t", "Trend", "--ok"]]),
                 sources=sources, map=CH.map_svg(map_src), sev_dn=CH.dn(sev, T, "Total"),
                 ev_dn=CH.dn(ev_parts, f"{ev_tot:,}", "Events"), ev_today=ev.filter(t__gte=midnight, t__lte=n).count(),
-                ev_up=e_last >= e_prev, ev_pct=round(_pct(e_last, e_prev)), total24=T,
-                overview_up=prev24 <= T, overview_pct=round(_pct(T, prev24)), overview=CH.line_chart(hrs, [["t", "Total", "--crit"]], [h["l"] for h in hrs], 4, details=HD),
+                ev_up=e_last >= e_prev, ev_pct=round(_pct(e_last, e_prev)), ev_d=_delta(e_last, e_prev), total24=T,
+                overview_up=prev24 <= T, overview_pct=round(_pct(T, prev24)), overview_d=_delta(T, prev24), overview=CH.line_chart(hrs, [["t", "Total", "--crit"]], [h["l"] for h in hrs], 4, details=HD),
                 top_alerts=top, vuln_chart=CH.stack_chart(V7, VK, VL, 1), vuln_lg=CH.legend(VK), vnow=V7[-1],
                 latest=Alert.objects.all()[:5])
 
@@ -230,7 +240,7 @@ def flow(request):
     inc_all = Incident.objects.all()
     nalerts = Alert.objects.count()
     stages = [
-        ("events", "Security Events", "Logs arrive from simulation or devices", f"{ev_total:,}", f"{s['e60']} events/min · {evn:,} new events this session"),
+        ("events", "Security Events", "Logs arrive from the simulator (demo mode)" if settings.DEMO_MODE else "Logs arrive from connected devices", f"{ev_total:,}", f"{s['e60']} events/min · {evn:,} new events this session"),
         ("engine", "Smart Detection Engine", "Analysis using detection rules", f"{s['on']}/10 rule", f"{Counter.val('eval'):,} evaluations · {fired:,} alerts triggered"),
         ("alerts", "Security Alerts", "Alert + rule ID + MITRE context", s["open"], f"{s['hc']} High/Critical · MTTD {mttd_txt(s['mttd'])}"),
         ("cases", "Security Incidents", "Investigation and incident handling", s["act"], f"{s['br']} SLA missed · {inc_all.filter(auto=True).count()} created automatically"),
@@ -307,6 +317,7 @@ def events(request):
 def engine(request):
     s = stat()
     rsel = int(request.GET.get("r", 0)) % 10
+    E.ensure_rules()
     rules = {r.idx: r for r in DetectionRule.objects.all()}
     fp = dict(Alert.objects.filter(status="False positive").order_by().values_list("method").annotate(c=Count("id")))
     tot = dict(Alert.objects.order_by().values_list("method").annotate(c=Count("id")))
@@ -413,7 +424,7 @@ def cases(request):
             i.ack_ok, i.ack_txt = (i.ack - i.created) <= i.d["rt"], E.fm(i.ack - i.created)
         if i.closed:
             i.res_ok, i.res_txt = (i.closed - i.created) <= i.d["st"], E.fm(i.closed - i.created)
-    sel = request.GET.get("i") or "INC-5001"
+    sel = request.GET.get("i") or next((x.code for x in sorted(allinc, key=lambda x: x.created, reverse=True) if x.stage < 5), None)
     cur = next((i for i in allinc if i.code == sel), None) or (allinc[0] if allinc else None)
     det = _inc_detail(cur) if cur else None
     feed = []
@@ -593,21 +604,19 @@ def fw(request):
     sigs = list(IpsSignature.objects.all())
     dd = Setting.get("ddos", {"on": False})
     ddt = datetime.fromisoformat(dd["t"]) if dd.get("on") and dd.get("t") else None
+    # Firewall activity per hour from real events. Bandwidth (Mbps) needs NetFlow/SNMP, which is not connected.
     FWT = []
     for i in range(23, -1, -1):
-        s, e = n - timedelta(hours=i + 1), n - timedelta(hours=i)
-        c = SecurityEvent.objects.filter(t__gte=s, t__lt=e)
-        tot = c.count()
-        blk = c.filter(Q(blocked=True) | Q(ev="fw_deny")).count()
-        b = 380 + round(120 * __import__("math").sin(i / 4))  # baseline Mbps + measured event volume
-        FWT.append({"l": f"{timezone.localtime(e).hour}:00", "in": b + tot, "out": round(b * .45) + tot // 3, "blk": 12 + blk})
-    if dd.get("on"):
-        FWT[-1]["in"] += 620
-        FWT[-1]["blk"] += 540
-    keys = [["in", "Inbound", "--ac"], ["out", "Outbound", "--low"], ["blk", "Blocked", "--crit"]]
+        s0, e0 = n - timedelta(hours=i + 1), n - timedelta(hours=i)
+        c = SecurityEvent.objects.filter(t__gte=s0, t__lt=e0, src__in=["Firewall", "IPS", "WAF", "IDS", "Network"])
+        blk = c.filter(blocked=True).count()
+        FWT.append({"l": f"{timezone.localtime(e0).hour}:00", "ok": c.count() - blk, "blk": blk})
+    fw_total = sum(x["ok"] + x["blk"] for x in FWT)
+    keys = [["ok", "Allowed", "--ac"], ["blk", "Blocked", "--crit"]]
     return page(request, "fw", rules=rules, sigs=sigs, active=sum(1 for r in rules if r.enabled),
                 denied=sum(r.hits for r in rules if r.action == "Deny"), prevented=sum(s.hits for s in sigs if s.action == "Block"),
                 dd_on=dd.get("on"), dd_for=E.fm(n - ddt) if ddt else "", chart=CH.line_chart(FWT, keys, [x["l"] for x in FWT], 4),
+                fw_total=fw_total,
                 lg=CH.legend(keys), nbl=BlockedIP.objects.count(), last_id=rules[-1].id if rules else None)
 
 
@@ -671,7 +680,9 @@ def dlp(request):
     encs = list(EncryptedAsset.objects.all())
     pols = list(DlpPolicy.objects.all())
     incs = DlpIncident.objects.all()[:20]
+    enc_ok = sum(1 for e in encs if (e.rest or "").strip() not in ("", "—", "-", "None", "No", "none"))
     return page(request, "dlp", encs=encs, pols=pols, incs=incs, due=sum(1 for e in encs if e.age > 90),
+                enc_pct=f"{round(enc_ok / len(encs) * 100)}%" if encs else "—",
                 blk=DlpIncident.objects.filter(action="Block").count(), active_pol=sum(1 for p in pols if p.enabled and p.action != "Off"),
                 text=request.session.get("dlp_text", DLP_SAMPLE), ch=request.session.get("dlp_ch", "Email"),
                 res=request.session.get("dlp_res"), channels=["Email", "Cloud", "USB", "Print"])
@@ -713,15 +724,21 @@ SIEM_SRC = {"Wazuh": ["Wazuh"], "Cloudflare": ["WAF"], "Firewall": ["Firewall", 
 
 def siem(request):
     n = timezone.now()
-    srcs = list(LogSource.objects.all())
-    up = [s for s in srcs if s.connected]
-    eps = sum(s.eps for s in srcs)
-    pr = round(sum(s.parsed for s in up) / len(up)) if up else 0
+    # Log sources and throughput measured from the events actually received (not configured numbers).
+    from django.db.models import Max
+    stats = SecurityEvent.objects.filter(t__lte=n).order_by().values("src").annotate(
+        last=Max("t"), hour=Count("id", filter=Q(t__gte=n - timedelta(hours=1))))
+    srcs = [{"name": x["src"], "last": x["last"], "connected": x["last"] >= n - timedelta(minutes=15),
+             "eps": round(x["hour"] / 3600, 2), "hour": x["hour"]} for x in stats if x["src"]]
+    srcs.sort(key=lambda x: (not x["connected"], x["name"]))
+    up = [s for s in srcs if s["connected"]]
+    eps = round(SecurityEvent.objects.filter(t__gt=n - timedelta(seconds=60), t__lte=n).count() / 60, 2)
+    pr = None  # parse statistics need the ingest pipeline
     co = correlate()
     lq, ls, lv = request.GET.get("lq", ""), request.GET.get("ls", ""), request.GET.get("lv", "")
     qs = SecurityEvent.objects.filter(t__lte=n)
     if ls:
-        qs = qs.filter(src__in=SIEM_SRC.get(ls, [ls]))
+        qs = qs.filter(src=ls)
     if lv:
         qs = qs.filter(sev=lv)
     if lq:
@@ -732,10 +749,11 @@ def siem(request):
         return render(request, "soc/components/log_rows.html", ctx)
     # EPS throughput: events per 10 s scaled to the connected sources' nominal EPS
     recent = list(SecurityEvent.objects.filter(t__gt=n - timedelta(seconds=300), t__lte=n).values_list("t", flat=True))
-    EPSS = [{"v": eps + 40 * sum(1 for t in recent if n - timedelta(seconds=(i + 1) * 10) < t <= n - timedelta(seconds=i * 10))} for i in range(29, -1, -1)]
+    EPSS = [{"v": round(sum(1 for t in recent if n - timedelta(seconds=(i + 1) * 10) < t <= n - timedelta(seconds=i * 10)) / 10, 1)}
+            for i in range(29, -1, -1)]
     return page(request, "siem", srcs=srcs, up=len(up), eps=eps, pr=pr, co=co,
                 chart=CH.line_chart(EPSS, [["v", "EPS", "--ac"]], [f"{(i - 29) * 10}s" for i in range(30)], 6),
-                src_opts=["Wazuh", "Cloudflare", "Firewall", "Endpoint", "AD"], **ctx)
+                src_opts=[s["name"] for s in sorted(srcs, key=lambda x: x["name"])], **ctx)
 
 
 # ====================================================================== vulnerability scan
@@ -755,7 +773,7 @@ def vuln(request):
         c.stn = Vulnerability.STATUS[c.status]
     hist = ScanRun.objects.all()[:4]
     return page(request, "vuln", op=len(op), cr=sum(1 for c in op if c.cvss >= 9), kv=sum(1 for c in op if c.kev),
-                pc=round(sum(1 for c in allv if c.status == 2) / len(allv) * 100) if allv else 0, page_obj=pg, sc=sc, prog=prog,
+                pc=round(sum(1 for c in allv if c.status == 2) / len(allv) * 100) if allv else None, page_obj=pg, sc=sc, prog=prog,
                 hist=hist, last=hist[0].t if hist else None, scheds=SCAN_SCHEDULES,
                 refresh=1 if sc.get("run") else 0)
 
@@ -769,6 +787,12 @@ def intel(request):
 
 
 def ioc_lookup(q):
+    if not settings.DEMO_MODE:
+        f = IOCFeed.objects.filter(indicator=q).first()
+        return {"q": q, "s": f.confidence if f else None, "v": ("Malicious" if f.confidence >= 70 else "Suspicious") if f else "Unknown",
+                "tg": f.category if f else "—", "tech": "—", "ip": bool(re.match(r"^\d+\.\d+\.\d+\.\d+$", q)),
+                "cn": "—", "asn": "—", "seen": "—", "color": "--crit" if f else "--mu",
+                "note": "Found in your IOC feed." if f else "No threat intelligence service is connected yet, so this indicator cannot be rated."}
     h = E.hs(q.lower())
     f = IOCFeed.objects.filter(indicator=q).first()
     s = f.confidence if f else h % 101
@@ -855,8 +879,12 @@ def std(request, i):
     if i not in range(4):
         raise Http404
     name, ctrls = C.COMP[i]
-    p = round(sum(c[1] for c in ctrls) / (len(ctrls) * 2) * 100)
-    items = [{"n": c[0], "cls": C.COMP_CLASS[c[1]], "l": C.COMP_LABEL[c[1]]} for c in ctrls]
+    if settings.DEMO_MODE:  # illustrative baseline, clearly labelled as such
+        p = round(sum(c[1] for c in ctrls) / (len(ctrls) * 2) * 100)
+        items = [{"n": c[0], "cls": C.COMP_CLASS[c[1]], "l": C.COMP_LABEL[c[1]]} for c in ctrls]
+    else:  # no assessment has been recorded: say so instead of showing invented scores
+        p = None
+        items = [{"n": c[0], "cls": "par", "l": "Not assessed"} for c in ctrls]
     return page(request, f"std{i}", tpl="std", name=name, p=p, items=items, ev=comp_ev(C.STDEV[i]))
 
 
