@@ -219,3 +219,29 @@ class RoleScenarios(Base):
             self.assertIn(cvend.get(p).status_code, (302, 403), p)
         self.assertEqual(act(cvend, k="scan")[0], 403)
         self.assertFalse(User.objects.filter(username="x_engineer").exists())
+
+
+class EngineRobustness(Base):
+    """Found in the load test: one log without the expected fields stopped the whole engine tick."""
+
+    def test_incomplete_device_log_does_not_stop_detection(self):
+        n = E.now()
+        for i in range(3):  # web attack logs that do not say which kind of attack they were
+            E.emit("waf_web", n - timedelta(seconds=20 - i), ip="198.18.7.7", host="web-prod-01", fl={})
+        E.launch(0, "High", n - timedelta(seconds=30))  # and a brute force at the same time
+        E.run_engine(n)
+        self.assertTrue(Alert.objects.filter(rule="R-1003").exists(), "web rule still fires")
+        self.assertTrue(Alert.objects.filter(rule="R-1001", severity="High").exists(), "other rules unaffected")
+
+    def test_a_failing_rule_does_not_block_the_others(self):
+        from unittest import mock
+        def boom(w, n, ctx):
+            raise RuntimeError("unexpected log")
+        E.launch(0, "High", E.now() - timedelta(seconds=30))
+        with mock.patch.object(E, "RULES", [boom] + E.RULES[1:]), self.assertLogs("soc.engine", "ERROR"):
+            E.run_engine(E.now())
+        self.assertFalse(Alert.objects.filter(rule="R-1001").exists())
+        E.launch(1, "High", E.now() - timedelta(seconds=30))
+        with mock.patch.object(E, "RULES", [boom] + E.RULES[1:]), self.assertLogs("soc.engine", "ERROR"):
+            E.run_engine(E.now())
+        self.assertTrue(Alert.objects.filter(rule="R-1002").exists())

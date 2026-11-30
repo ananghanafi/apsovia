@@ -6,6 +6,7 @@ events -> 10 windowed detection rules -> alerts (dedup + severity upgrade)
 -> verification after VERIFY_SECONDS.
 """
 import hashlib
+import logging
 import random
 from datetime import timedelta
 
@@ -18,6 +19,8 @@ from soc.models import (Alert, AuditLog, BlockedIP, Counter, DetectionRule, Fire
                         TimelineEntry, UserSession, SEV_RANK)
 
 ms = timedelta(milliseconds=1)
+
+log = logging.getLogger("soc.engine")
 
 
 def now():
@@ -141,7 +144,10 @@ def _ev_msg(e):
         "log_gap": lambda: f"Abnormal log gap from {e.host}",
     }
     f = M.get(ev)
-    return f() if f else e.msg
+    try:
+        return f() if f else e.msg
+    except (TypeError, KeyError, AttributeError, ValueError):  # incomplete log: keep it, with a plain message
+        return e.msg or f"{e.ev} from {e.ip or e.host or e.user or 'unknown source'}"
 
 
 EVD = {"login_failed": ("AD", "low"), "login_success": ("AD", "info"), "waf_sqli": ("WAF", "med"),
@@ -344,7 +350,7 @@ def r_sqli(w, n, ctx):
 def r_web(w, n, ctx):
     o = []
     for ip, a in _grp(w(10, {"waf_web"}), "ip").items():
-        k = [e.fl.get("k") for e in a]
+        k = [e.fl.get("k") or "unknown" for e in a]  # a device log may not say which web attack it was
         c = len(a)
         s = "Critical" if "shell" in k else "High" if "rce" in k else "Medium" if c >= 3 else "Low"
         o.append(dict(ent=ip, sev=s, why=f"{c} attempts ({', '.join(_uniq(k))}) in 10 minutes", ids=_ids(a), ip=ip, asset="web-prod-01", t0=a[0].t))
@@ -800,8 +806,12 @@ def run_engine(n, events=None, ctx=None, backfill=False):
     enabled = set(DetectionRule.objects.filter(enabled=True).values_list("idx", flat=True))
     for m, rule in enumerate(RULES):
         if m in enabled:
-            for f in rule(w, n, ctx):
-                fire(m, f, n, ctx, backfill)
+            try:  # one rule tripping over an unexpected log must not stop the other nine
+                with transaction.atomic():
+                    for f in rule(w, n, ctx):
+                        fire(m, f, n, ctx, backfill)
+            except Exception:
+                log.exception("Detection rule %s failed; the other rules keep running", C.ATK[m]["rid"])
     return ctx
 
 
