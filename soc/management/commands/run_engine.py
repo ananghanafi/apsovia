@@ -44,7 +44,7 @@ _last_housekeeping = [0.0]
 
 
 def housekeeping(force=False):
-    """Once a minute: sign out idle sessions, drop expired sessions, lift expired IP blocks."""
+    """Once a minute: sign out idle sessions, drop expired sessions, lift expired IP blocks, remove old events."""
     if not force and time.time() - _last_housekeeping[0] < 60:
         return
     _last_housekeeping[0] = time.time()
@@ -52,6 +52,7 @@ def housekeeping(force=False):
     with acting("system:engine"):
         purge_stale_sessions()
         E.expire_blocks()
+    E.purge_old_events()
 
 
 def step():

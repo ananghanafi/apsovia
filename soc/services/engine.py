@@ -303,14 +303,39 @@ def _uniq(a):
     return list(dict.fromkeys(a))
 
 
+# Event types each rule reads and how far back (minutes). run_engine loads only these, so everyday traffic
+# (DNS, process starts, allowed connections) never reaches the rules. Keep in sync with the w(...) calls below.
+RULE_WINDOWS = {"login_failed": 10, "login_success": 60, "waf_sqli": 10, "waf_web": 10, "fw_deny": 5, "port_scan": 5,
+                "ips_alert": 5, "traffic_spike": 5, "svc_down": 5, "malware_detect": 30, "file_encrypt": 30, "shadow_del": 30,
+                "login_anomaly": 60, "priv_action": 60, "arp_spoof": 15, "cert_mismatch": 15, "cred_intercept": 15,
+                "mail_phish": 60, "link_click": 60, "attach_open": 60, "cred_submit": 60, "av_disabled": 30,
+                "log_cleared": 30, "audit_off": 30, "log_gap": 30}
+RULE_FIELDS = ("id", "code", "t", "ev", "ip", "user", "host", "cc", "port", "n", "x", "fl", "blocked")
+
+
+def rule_events(n):
+    """Events the detection rules need at time n: only their types, only their look-back, only the fields they read."""
+    from django.db.models import Q
+    by_min = {}
+    for ev, m in RULE_WINDOWS.items():
+        by_min.setdefault(m, []).append(ev)
+    q = Q()
+    for m, evs in by_min.items():
+        q |= Q(ev__in=evs, t__gte=n - timedelta(minutes=m))
+    return list(SecurityEvent.objects.filter(q, t__lte=n, blocked=False).only(*RULE_FIELDS).order_by())
+
+
 class Window:
     def __init__(self, events, n):
-        self.events, self.n = events, n
+        self.n, self.by_type = n, {}
+        for e in sorted(events, key=lambda e: e.t):  # index once per tick instead of scanning everything per rule
+            if not e.blocked:
+                self.by_type.setdefault(e.ev, []).append(e)
 
     def __call__(self, minutes, types):
         f = self.n - timedelta(minutes=minutes)
-        return sorted([e for e in self.events if f <= e.t <= self.n and not e.blocked and e.ev in types],
-                      key=lambda e: e.t)
+        out = [e for ty in types for e in self.by_type.get(ty, ()) if f <= e.t <= self.n]
+        return sorted(out, key=lambda e: e.t) if len(types) > 1 else out
 
 
 def r_bruteforce(w, n, ctx):
@@ -409,13 +434,25 @@ def r_malware(w, n, ctx):
     return o
 
 
+def _travel(logins):
+    """True if two successful logins from different countries are less than 60 minutes apart.
+    One pass over the time-sorted logins: compare each with the latest earlier login from every other country
+    (the latest is the closest, so no pair is missed). Replaces an all-pairs check that grew with the square."""
+    last = {}
+    for e in sorted(logins, key=lambda e: e.t):
+        if any(c != e.cc and (e.t - t).total_seconds() < 3600 for c, t in last.items()):
+            return True
+        last[e.cc] = e.t
+    return False
+
+
 def r_account(w, n, ctx):
     o = []
     for u, b in _grp(w(60, {"login_anomaly", "priv_action", "login_success"}), "user").items():
         an = [e for e in b if e.ev == "login_anomaly"]
         pr = next((e for e in b if e.ev == "priv_action" and any(x.t <= e.t for x in an)), None)
         ls = [e for e in b if e.ev == "login_success"]
-        trL = any(f.cc != e.cc and abs((f.t - e.t).total_seconds()) < 3600 for i, e in enumerate(ls) for j, f in enumerate(ls) if i != j)
+        trL = _travel(ls)
         tr = trL or any(e.fl.get("k") == "travel" for e in an)
         co = any(e.fl.get("k") == "country" for e in an)
         oh = any(e.fl.get("k") == "offhours" for e in an) and u in C.PRIV
@@ -749,7 +786,8 @@ def _evidence_origin(ids):
 
 def fire(m, f, n, ctx, backfill=False):
     M = C.ATK[m]
-    ex = next((a for a in ctx["recent"] if a.rule == M["rid"] and any(i in a.ev_ids for i in f["ids"])), None)
+    ids = set(f["ids"])  # set lookup: the old any(i in list) grew with (finding size x alert size)
+    ex = next((a for a in ctx["recent"] if a.rule == M["rid"] and not ids.isdisjoint(a.ev_ids)), None)
     if ex:
         changed = False
         if len(f["ids"]) >= len(ex.ev_ids) and set(f["ids"]) != set(ex.ev_ids):
@@ -801,7 +839,7 @@ def run_engine(n, events=None, ctx=None, backfill=False):
     Counter.add("eval")
     ctx = ctx or new_ctx(n)
     if events is None:
-        events = list(SecurityEvent.objects.filter(t__gte=n - timedelta(minutes=60), t__lte=n, blocked=False))
+        events = rule_events(n)
     w = Window(events, n)
     enabled = set(DetectionRule.objects.filter(enabled=True).values_list("idx", flat=True))
     for m, rule in enumerate(RULES):
@@ -838,10 +876,28 @@ def tick(live=True, demo=True):
     if demo:
         inc_sim()
     scan_tick(n, ctx["flashes"], demo)
-    # retention: keep the last 8 days
-    if random.random() < .01:
-        SecurityEvent.objects.filter(t__lt=n - timedelta(days=8)).delete()
-    return ctx["flashes"]
+    return ctx["flashes"]  # old events are removed by purge_old_events (engine housekeeping), not here
+
+
+def purge_old_events(batch=5000, budget_s=0.3):
+    """Retention: delete events older than EVENT_RETENTION_DAYS in small batches, each its own short transaction,
+    and stop after budget_s so detection is never held up. Called once a minute; a backlog is cleared over
+    several minutes. Returns the number of rows deleted."""
+    import time as _t
+
+    from django.conf import settings
+    from django.db import connection
+    cutoff = now() - timedelta(days=getattr(settings, "EVENT_RETENTION_DAYS", 8))
+    done, t0 = 0, _t.monotonic()
+    while _t.monotonic() - t0 < budget_s:
+        with transaction.atomic(), connection.cursor() as c:
+            c.execute("DELETE FROM soc_securityevent WHERE id IN "
+                      "(SELECT id FROM soc_securityevent WHERE t < %s LIMIT %s)", [cutoff, batch])
+            n = c.rowcount
+        done += n
+        if n < batch:
+            break
+    return done
 
 
 # ------------------------------------------------------------------ vulnerability scan

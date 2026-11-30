@@ -358,3 +358,26 @@ Tujuan: saat data dummy dihapus dan DEMO_MODE=0, setiap halaman harus jujur. Tid
 Pengujian:
 - `soc/tests_empty.py` berisi 7 test: database kosong dengan DEMO_MODE=0, semua halaman 200, tidak ada angka karangan, pesan kosong tampil, aturan deteksi dipulihkan, IOC tidak dikarang, serta helper delta dan grafik. Seluruh suite 111 test lulus, termasuk smoke test browser.
 - `docs/integrasi/empty_check.py` dijalankan pada database terpisah `apsovia_emptycheck`, yang kemudian dihapus. Hasilnya: 23 halaman HTTP 200, 0 error JavaScript, dan tidak ditemukan lagi "▲ 0", "100%", INC-5001, Cloudflare atau label simulasi. Aturan deteksi dibuat ulang otomatis menjadi 10/10.
+
+## 19. Performa dari hasil uji beban (`scripts/loadtest.py`)
+
+Diukur di database uji `apsovia_load` berisi ~5,7 juta event (8 hari × 625 ribu/hari), ditambah lonjakan 100 ribu event dalam satu jam (sekitar 125 ribu event di 60 menit terakhir). Database uji sudah dihapus setelah pengukuran.
+
+| Yang diukur | Sebelum | Sesudah |
+|---|---|---|
+| Mesin deteksi per putaran (target < 1 detik) | 4,1 detik | 0,24–0,34 detik (putaran terberat, saat ~300 alert baru dibuat: 0,96 detik) |
+| Dashboard | 3,8 detik, 133 query | 0,9 detik tanpa cache, 29 query; 0,02 detik dari cache |
+| Retensi | 1,6–2,7 detik menahan putaran mesin | Maksimal 0,3 detik per menit, berjalan di housekeeping |
+
+Perubahan:
+- **Mesin** hanya memuat jenis event yang dibaca aturan (`RULE_WINDOWS`), hanya rentang waktu yang dibutuhkan setiap jenis, dan hanya kolom yang dipakai. Event diindeks per jenis sekali per putaran.
+- **Impossible travel** (aturan R-1007) dihitung dalam satu lintasan. Sebelumnya semua pasangan login dibandingkan, sehingga beban naik kuadratik.
+- **Pencocokan temuan dengan alert yang ada** memakai set. Sebelumnya dibandingkan elemen demi elemen.
+- **Ketahanan:** jika satu aturan gagal karena log yang tidak lengkap, sembilan aturan lain tetap berjalan dan errornya dicatat di log.
+- **Retensi** dipindah dari putaran mesin ke `purge_old_events()`: dijalankan dalam potongan 5.000 baris, dibatasi 0,3 detik per menit. Lama retensi diatur lewat `EVENT_RETENTION_DAYS` (default 8).
+- **Dashboard:**
+  - Setiap KPI dihitung dalam satu query `COUNT … FILTER`, dan 42 bucket grafik serangan dalam satu query.
+  - Angka event di-cache `DASHBOARD_CACHE_SECONDS` detik (default 15, 0 saat test) dan dipakai bersama semua pengguna.
+  - Link dashboard membawa waktu yang sama dengan angka yang di-cache, sehingga tetap membuka tepat event di balik angkanya.
+
+Tes baru di `soc/tests_uat.py`: kecocokan `RULE_WINDOWS` dengan semua aturan, hasil impossible travel yang sama dengan definisi lama (300 kasus acak), retensi yang hanya menghapus data lama, dan ketahanan mesin terhadap log tidak lengkap. Seluruh suite 124 test lulus.

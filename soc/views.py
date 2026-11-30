@@ -129,27 +129,71 @@ KPI_META = [
 ]
 
 
-def dashboard(request):
-    n = timezone.now().replace(microsecond=0)  # whole seconds: links carry t0/t1 in seconds
+def _window_counts(qs, tf, n, midnight, d7, with_total=True):
+    """All KPI numbers of one queryset in ONE query (COUNT … FILTER), instead of 16 separate counts."""
+    edges = [d7 + timedelta(hours=14 * i) for i in range(13)]
+    agg = {"today": Count("pk", filter=Q(**{tf + "__gte": midnight})),
+           "last": Count("pk", filter=Q(**{tf + "__gte": n - timedelta(days=1)})),
+           "prev": Count("pk", filter=Q(**{tf + "__gte": n - timedelta(days=2), tf + "__lt": n - timedelta(days=1)}))}
+    for i in range(12):
+        agg[f"s{i}"] = Count("pk", filter=Q(**{tf + "__gte": edges[i], tf + "__lt": edges[i + 1]}))
+    if with_total:
+        agg["total"] = Count("pk", filter=Q(**{tf + "__gte": d7}))
+    r = qs.filter(**{tf + "__lt": n}).aggregate(**agg)
+    r["sp"] = [r.pop(f"s{i}") for i in range(12)]
+    return r
+
+
+def _dash_counts(n):
+    """Every number the dashboard takes from the (large) events table, in a handful of queries."""
     d7 = n - timedelta(days=7)
     midnight = timezone.localtime(n).replace(hour=0, minute=0, second=0, microsecond=0)
     ev = SecurityEvent.objects
+    out = {"kpi": {k: _window_counts(ev.filter(KPI_Q[k]), "t", n, midnight, d7) for k, *_ in KPI_META if k != "vul"}}
+    atk = {}
+    for i in range(41, -1, -1):
+        s, e = n - timedelta(hours=4 * (i + 1)), n - timedelta(hours=4 * i)
+        for key, evs in (("sql", ["waf_sqli"]), ("xss", ["waf_web"]), ("ddos", ["traffic_spike", "svc_down"])):
+            atk[f"{key}{i}"] = Count("pk", filter=Q(t__gte=s, t__lt=e, ev__in=evs))
+    a = ev.filter(t__gte=n - timedelta(hours=168), t__lt=n, ev__in=["waf_sqli", "waf_web", "traffic_spike", "svc_down"]).aggregate(**atk)
+    out["atk"] = [{"sql": a[f"sql{i}"], "xss": a[f"xss{i}"], "ddos": a[f"ddos{i}"]} for i in range(41, -1, -1)]
+    ext = ev.filter(t__gte=d7, t__lt=n).exclude(cc__in=["ID", "XX", ""])
+    out["cc"] = list(ext.order_by().values("cc").annotate(c=Count("id")).order_by("-c")[:5])
+    out["ext"] = ext.count()
+    out.update(ev.filter(t__gte=d7, t__lte=n).aggregate(
+        ev_tot=Count("pk", filter=Q(t__lt=n)), ev_blk=Count("pk", filter=Q(t__lt=n, blocked=True)),
+        e_last=Count("pk", filter=Q(t__gte=n - timedelta(days=1))),
+        e_prev=Count("pk", filter=Q(t__gte=n - timedelta(days=2), t__lt=n - timedelta(days=1))),
+        ev_today=Count("pk", filter=Q(t__gte=midnight))))
+    return out
+
+
+def dashboard(request):
+    # The event numbers are shared by everyone and cached for DASHBOARD_CACHE_SECONDS: with millions of events a
+    # fresh count takes seconds. The page then uses the cached moment n everywhere, so every link (t0/t1) still
+    # opens exactly the events behind its number.
+    from django.core.cache import cache
+    ttl = getattr(settings, "DASHBOARD_CACHE_SECONDS", 0)
+    hit = cache.get("dash:counts") if ttl else None
+    if hit:
+        n, D = hit["n"], hit["d"]
+    else:
+        n = timezone.now().replace(microsecond=0)  # whole seconds: links carry t0/t1 in seconds
+        D = _dash_counts(n)
+        if ttl:
+            cache.set("dash:counts", {"n": n, "d": D}, ttl)
+    d7 = n - timedelta(days=7)
+    midnight = timezone.localtime(n).replace(hour=0, minute=0, second=0, microsecond=0)
     kpis = []
     for k, title, color, href_tab, tip in KPI_META:
         if k == "vul":
-            base_qs, tf = Vulnerability.objects.all(), "found_at"
-            total = base_qs.filter(status__lt=2).count()
-            foot = "open now"
+            base_qs = Vulnerability.objects.all()
+            r = _window_counts(base_qs, "found_at", n, midnight, d7, with_total=False)
+            total, foot = base_qs.filter(status__lt=2).count(), "open now"
         else:
-            base_qs, tf = ev.filter(KPI_Q[k]), "t"
-            total = base_qs.filter(t__gte=d7, t__lt=n).count()
-            foot = "7 days"
-        qs = base_qs.filter(**{tf + "__lt": n})
-        today = qs.filter(**{tf + "__gte": midnight}).count()
-        last = qs.filter(**{tf + "__gte": n - timedelta(days=1)}).count()
-        prev = qs.filter(**{tf + "__gte": n - timedelta(days=2), tf + "__lt": n - timedelta(days=1)}).count()
-        edges = [d7 + timedelta(hours=14 * i) for i in range(13)]
-        sp = [qs.filter(**{tf + "__gte": edges[i], tf + "__lt": edges[i + 1]}).count() for i in range(12)]
+            r, foot = D["kpi"][k], "7 days"
+            total = r["total"]
+        today, last, prev, sp = r["today"], r["last"], r["prev"], r["sp"]
         href = None
         if rbac.can_read(request.user, rbac.TAB_RES[href_tab]):
             href = reverse(href_tab) + (f"?ek={k}&t0={int(d7.timestamp())}&t1={int(n.timestamp())}" if href_tab == "events" else "")
@@ -158,21 +202,18 @@ def dashboard(request):
                      "today": today, "foot": foot, "href": href, "tip": tip,
                      "spark": CH.spark(sp if any(sp) else [0, 0], color)})
     # attacks over time (42 x 4h)
-    A24, AL, AD = [], [], []
+    A24, AL, AD = D["atk"], [], []
     can_ev = rbac.can_read(request.user, "SIEM")
     for i in range(41, -1, -1):
         s, e = n - timedelta(hours=4 * (i + 1)), n - timedelta(hours=4 * i)
         ls, le = timezone.localtime(s), timezone.localtime(e)
         AD.append({"title": f"{ls:%a %d/%m %H:%M} – {le:%H:%M}",
                    "href": f"{reverse('events')}?ek=atk&t0={int(s.timestamp())}&t1={int(e.timestamp())}" if can_ev else None})
-        c = Cnt(ev.filter(t__gte=s, t__lt=e, ev__in=["waf_sqli", "waf_web", "traffic_spike", "svc_down"]).values_list("ev", flat=True))
-        A24.append({"sql": c["waf_sqli"], "xss": c["waf_web"], "ddos": c["traffic_spike"] + c["svc_down"]})
         AL.append(timezone.localtime(e).strftime("%d/%m"))
     AK = [["sql", "SQL Injection", "--ac"], ["xss", "XSS", "--crit"], ["ddos", "DDoS", "--color-accent"]]
     # top threat sources
-    ext = ev.filter(t__gte=d7, t__lt=n).exclude(cc__in=["ID", "XX", ""])
-    cc = list(ext.order_by().values("cc").annotate(c=Count("id")).order_by("-c")[:5])
-    tot = ext.count() or 1  # share of ALL external (non-Indonesian) events, not just the top 5
+    cc = D["cc"]
+    tot = D["ext"] or 1  # share of ALL external (non-Indonesian) events, not just the top 5
     can_ev = rbac.can_read(request.user, "SIEM")
     w7 = f"&t0={int(d7.timestamp())}&t1={int(n.timestamp())}"
     sources = [{"cc": x["cc"], "name": C.CC_NAME.get(x["cc"], x["cc"]), "c": x["c"], "p": round(x["c"] / tot * 100),
@@ -182,17 +223,14 @@ def dashboard(request):
         s["heat"] = CH.heat(s["p"] / pmax * 40)  # bar length relative to the top country
     map_src = [(CH.CC_POS.get(s["cc"], (30, 12)), s) for s in sources]
     # total security events (blocked vs not blocked), last 7 days
-    e7 = ev.filter(t__gte=d7, t__lt=n)
-    ev_tot = e7.count()
-    ev_blk = e7.filter(blocked=True).count()
+    ev_tot, ev_blk = D["ev_tot"], D["ev_blk"]
     ev_ok = ev_tot - ev_blk
     can_ev = rbac.can_read(request.user, "SIEM")
     w7e = f"&t0={int(d7.timestamp())}&t1={int(n.timestamp())}"
     pb = round(ev_blk / ev_tot * 100) if ev_tot else 0
     ev_parts = [["Blocked", pb, "--ok", f"{reverse('events')}?eb=1{w7e}" if can_ev else None, f"{ev_blk:,}"],
                 ["Not blocked", 100 - pb if ev_tot else 0, "--high", f"{reverse('events')}?eb=0{w7e}" if can_ev else None, f"{ev_ok:,}"]]
-    e_last = ev.filter(t__gte=n - timedelta(days=1), t__lte=n).count()
-    e_prev = ev.filter(t__gte=n - timedelta(days=2), t__lt=n - timedelta(days=1)).count()
+    e_last, e_prev = D["e_last"], D["e_prev"]
     # severity / overview
     can_al = rbac.can_read(request.user, "Alert")
     al24 = list(Alert.objects.filter(t__gte=n - timedelta(hours=24)).values_list("severity", "t"))
@@ -226,7 +264,7 @@ def dashboard(request):
     return page(request, "dashboard",
                 kpis=kpis, attacks=CH.stack_chart(A24, AK, AL, 6, True, details=AD), attacks_lg=CH.legend(AK + [["t", "Trend", "--ok"]]),
                 sources=sources, map=CH.map_svg(map_src), sev_dn=CH.dn(sev, T, "Total"),
-                ev_dn=CH.dn(ev_parts, f"{ev_tot:,}", "Events"), ev_today=ev.filter(t__gte=midnight, t__lte=n).count(),
+                ev_dn=CH.dn(ev_parts, f"{ev_tot:,}", "Events"), ev_today=D["ev_today"],
                 ev_up=e_last >= e_prev, ev_pct=round(_pct(e_last, e_prev)), ev_d=_delta(e_last, e_prev), total24=T,
                 overview_up=prev24 <= T, overview_pct=round(_pct(T, prev24)), overview_d=_delta(T, prev24), overview=CH.line_chart(hrs, [["t", "Total", "--crit"]], [h["l"] for h in hrs], 4, details=HD),
                 top_alerts=top, vuln_chart=CH.stack_chart(V7, VK, VL, 1), vuln_lg=CH.legend(VK), vnow=V7[-1],
@@ -865,7 +903,7 @@ def comp_ev(fw):
          ["NIST CSF 2.0", "RS.MA Incident Management", f"{inc} incidents, SLA monitored in real time", 2],
          ["NIST CSF 2.0", "RS.MI Incident Mitigation", f"{exd} mitigation actions executed", 2 if exd else 1],
          ["NIST CSF 2.0", "RC.RP Incident Recovery", f"{ve} actions verified, {cl.count()} incidents closed", 2 if ve else 1],
-         ["CIS v8", "8 Audit Log Management", "Centralized logs with 8-day retention in PostgreSQL", 2],
+         ["CIS v8", "8 Audit Log Management", f"Centralized logs with {settings.EVENT_RETENTION_DAYS}-day retention in PostgreSQL", 2],
          ["CIS v8", "13 Network Monitoring & Defense", "Network rules: port scan, DoS, MITM active", 2 if {3, 4, 7} <= en else 1],
          ["CIS v8", "17.9 Incident Thresholds", "Severity conditions defined for 10 methods; automatic incident for High/Critical", 2],
          ["CIS v8", "17.8 Post-incident review", f"{pr} PIR saved", 2 if pr else 1],

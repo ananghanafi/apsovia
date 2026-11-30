@@ -166,6 +166,11 @@ MFA_ENCRYPTION_KEY = os.getenv('MFA_ENCRYPTION_KEY', '')
 # Sign out after this many minutes without user activity (background polling does not count).
 SESSION_IDLE_MINUTES = int(os.getenv('SESSION_IDLE_MINUTES', '30'))
 
+# Security events are kept this many days, then removed by the engine (a little each minute).
+EVENT_RETENTION_DAYS = int(os.environ.get("EVENT_RETENTION_DAYS", "8"))
+# Dashboard event numbers are computed once and shared for this many seconds (0 = always fresh; tests use 0).
+DASHBOARD_CACHE_SECONDS = 0 if TESTING else int(os.environ.get("DASHBOARD_CACHE_SECONDS", "15"))
+
 # Shared cache in PostgreSQL: login lockout counters survive restarts and work across processes.
 # Create the table once with:  python manage.py createcachetable
 CACHES = {

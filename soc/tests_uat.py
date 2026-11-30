@@ -245,3 +245,36 @@ class EngineRobustness(Base):
         with mock.patch.object(E, "RULES", [boom] + E.RULES[1:]), self.assertLogs("soc.engine", "ERROR"):
             E.run_engine(E.now())
         self.assertTrue(Alert.objects.filter(rule="R-1002").exists())
+
+
+class PerformanceFixes(Base):
+    """Load-test fixes: the engine loads only what the rules read, retention runs in batches."""
+
+    def test_rule_windows_cover_every_rule(self):
+        import inspect
+        import re
+        src = inspect.getsource(E)
+        for minutes, types in re.findall(r"w\((\d+), \{([^}]*)\}\)", src):
+            for ty in re.findall(r'"(\w+)"', types):
+                self.assertIn(ty, E.RULE_WINDOWS, f"{ty} is read by a rule but never loaded")
+                self.assertGreaterEqual(E.RULE_WINDOWS[ty], int(minutes), f"{ty} loaded for too short a time")
+
+    def test_travel_matches_the_all_pairs_definition(self):
+        import random
+        from types import SimpleNamespace as NS
+        n = E.now()
+        for _ in range(300):
+            ls = [NS(cc=random.choice(["ID", "ID", "SG", "CN"]), t=n - timedelta(seconds=random.randrange(0, 7200)))
+                  for _ in range(random.randrange(0, 6))]
+            old = any(f.cc != e.cc and abs((f.t - e.t).total_seconds()) < 3600
+                      for i, e in enumerate(ls) for j, f in enumerate(ls) if i != j)
+            self.assertEqual(E._travel(ls), old)
+
+    @override_settings(EVENT_RETENTION_DAYS=8)
+    def test_retention_deletes_only_old_events_in_batches(self):
+        n = E.now()
+        for d in (1, 7, 9, 10):
+            E.emit("dns_query", n - timedelta(days=d), user="andi", msg="x")
+        self.assertEqual(E.purge_old_events(batch=1), 2)
+        self.assertEqual(SecurityEvent.objects.count(), 2)
+        self.assertFalse(SecurityEvent.objects.filter(t__lt=n - timedelta(days=8)).exists())
