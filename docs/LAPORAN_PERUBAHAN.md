@@ -412,3 +412,23 @@ Tes baru di `soc/tests_uat.py`: kecocokan `RULE_WINDOWS` dengan semua aturan, ha
 - Tindakan hanya diusulkan; tidak ada yang dieksekusi untuk masa lalu.
 - Pengejaran 2 jam selesai dalam 0,3 detik.
 - Ada 3 test baru di `soc/tests_uat.py`. Seluruh suite 127 test lulus.
+
+## 21. Uji penetrasi ringan (B6 tahap 5, `soc/tests_pentest.py`)
+
+Ada 29 skenario serangan, masing-masing harus gagal. Semua dijalankan di database uji sementara terhadap kode APSOVIA sendiri. Hasil akhirnya: semua serangan gagal (pertahanan bekerja), setelah 2 temuan diperbaiki.
+
+| Area | Serangan yang dicoba | Hasil |
+|---|---|---|
+| Login | Brute force, enumerasi username, password spraying dari satu IP, memalsukan `X-Forwarded-For`, open redirect lewat `next`, session fixation, cookie curian setelah logout, akun yang di-suspend, enumerasi lewat Forgot password | Semua ditolak |
+| MFA | Masuk dengan password saja (halaman dan API), brute force kode, replay kode yang sudah dipakai, sesi MFA yang kedaluwarsa | Semua ditolak |
+| Hak akses | Setiap aksi API dicoba oleh setiap role (>100 kombinasi), halaman lewat URL langsung, menaikkan role sendiri, mengubah atau menghapus audit log lewat database, API tanpa login, nama aksi aneh, SQL injection di ID | Semua ditolak (403/401/404), data tidak berubah |
+| CSRF | Aksi, login, dan logout dari situs lain | Ditolak (403) |
+| XSS | Script di isi log (pesan, user, host, negara, jenis serangan), di input analis (catatan, PIR, false positive, judul insiden, Protected list), dan di parameter URL | Selalu tampil sebagai teks |
+| Header dan kebocoran | CSP tanpa `unsafe-inline`, X-Frame-Options, nosniff, Referrer-Policy, cookie HttpOnly/SameSite, halaman error tanpa traceback atau path, hash password dan rahasia MFA tidak pernah sampai ke browser | Sesuai |
+| Fuzzing | Semua parameter URL yang dibaca aplikasi diisi nilai rusak di 21 halaman | Tidak ada error 500 (setelah perbaikan) |
+
+**Temuan yang diperbaiki**
+1. Halaman Engine (`?r=`) dan Threat (`?t=`) crash dengan error 500 jika parameternya bukan angka. Sekarang memakai `_int_param()` dengan nilai default.
+2. Byte NUL (`%00` di URL, `\u0000` di JSON, `0x00` di form) membuat PostgreSQL menolak query, sehingga halaman crash dengan error 500. Sekarang `RejectNulBytesMiddleware` menolak request seperti itu dengan 400 sebelum sampai ke database.
+
+Pemeriksaan kode tambahan: semua HTML yang disusun di Python (`charts.py`, templatetags) meng-escape data dari log, dan JavaScript memasukkan data server lewat `textContent` atau `esc()`. Seluruh suite 156 test lulus.

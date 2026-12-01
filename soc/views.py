@@ -94,6 +94,14 @@ def mttd_txt(s):
 
 
 # ====================================================================== dashboard
+def _int_param(request, name, default=0):
+    """A whole number from the query string; anything else (text, huge values) falls back to the default."""
+    try:
+        return int(str(request.GET.get(name, default))[:12])
+    except (TypeError, ValueError):
+        return default
+
+
 def _pct(a, b):
     return round(abs(a - b) / b * 100, 1) if b else 0.0
 
@@ -354,7 +362,7 @@ def events(request):
 # ====================================================================== detection engine
 def engine(request):
     s = stat()
-    rsel = int(request.GET.get("r", 0)) % 10
+    rsel = _int_param(request, "r") % 10
     E.ensure_rules()
     rules = {r.idx: r for r in DetectionRule.objects.all()}
     fp = dict(Alert.objects.filter(status="False positive").order_by().values_list("method").annotate(c=Count("id")))
@@ -370,7 +378,7 @@ def engine(request):
 
 # ====================================================================== threat incident
 def threat(request):
-    tsel = int(request.GET.get("t", 0)) % 10
+    tsel = _int_param(request, "t") % 10
     rows = []
     for i, M in enumerate(C.ATK):
         sevs = list(Alert.objects.filter(method=i).values_list("severity", flat=True))
