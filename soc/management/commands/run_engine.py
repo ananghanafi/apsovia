@@ -140,6 +140,25 @@ class Command(BaseCommand):
         self.stdout.write(f"{timezone.localtime():%Y-%m-%d %H:%M:%S} {msg}")
         self.stdout.flush()
 
+    def catch_up(self):
+        """Re-run detection over the time no engine was running (last heartbeat until now)."""
+        from datetime import datetime, timedelta
+        from datetime import timezone as dt_tz
+        beat = Setting.get("engine", {}).get("beat")
+        if not beat:
+            return
+        since = datetime.fromtimestamp(beat / 1000, tz=dt_tz.utc)
+        if timezone.now() - since < timedelta(seconds=60):
+            return
+        self.log(f"No engine ran since {timezone.localtime(since):%Y-%m-%d %H:%M:%S}: checking the missed period")
+        try:
+            with acting("system:engine"):
+                minutes, new = E.catch_up(since)
+            self.log(f"Caught up {minutes} min: {new} alert(s) from the missed period")
+        except Exception:
+            self.stderr.write(f"catch-up failed:\n{traceback.format_exc()}")
+            drop_broken_connection()
+
     def handle(self, once=False, interval=1.0, **o):
         if once:
             step()
@@ -176,6 +195,7 @@ class Command(BaseCommand):
                         continue
                     self.log("Engine lock acquired: this engine is now the active one")
                     waiting, had_lock = False, True
+                    self.catch_up()
                 had_lock = True
                 state["active"] = True
                 t0 = time.monotonic()

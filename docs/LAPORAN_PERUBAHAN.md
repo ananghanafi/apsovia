@@ -381,3 +381,34 @@ Perubahan:
   - Link dashboard membawa waktu yang sama dengan angka yang di-cache, sehingga tetap membuka tepat event di balik angkanya.
 
 Tes baru di `soc/tests_uat.py`: kecocokan `RULE_WINDOWS` dengan semua aturan, hasil impossible travel yang sama dengan definisi lama (300 kasus acak), retensi yang hanya menghapus data lama, dan ketahanan mesin terhadap log tidak lengkap. Seluruh suite 124 test lulus.
+
+## 20. Ketahanan operasional (`scripts/crash_test.py`, latihan restore)
+
+**Latihan restore**
+- Backup terenkripsi database asli dibuat dengan `backup_db.sh` (2,6 MB, 1 detik).
+- Backup itu didekripsi dan di-restore ke database terpisah `apsovia_drill` (1 detik).
+- Hasilnya:
+  - Isi semua tabel sama persis dengan database asli: events, alerts, incidents, actions, users, audit, MFA.
+  - Trigger yang membuat audit log tidak bisa diubah ikut terbawa.
+  - Rahasia MFA bisa didekripsi dengan `MFA_ENCRYPTION_KEY`, dan halaman-halaman terbuka normal.
+  - Dengan kunci MFA yang salah, aplikasi menolak dengan pesan jelas; MFA tidak diam-diam dimatikan.
+- Kesimpulan: untuk restore ke server lain dibutuhkan file backup **dan** kedua kunci (`BACKUP_ENCRYPTION_KEY`, `MFA_ENCRYPTION_KEY`). Simpan salinan kedua kunci di password manager.
+
+**Uji matikan paksa**: 15/15 pemeriksaan lulus, dijalankan di database `apsovia_crash` dengan engine dan web server sungguhan.
+- Engine dimatikan dengan `kill -9` di tengah kerja: kunci engine terlepas, heartbeat berhenti (konsol menampilkan "Engine offline"), dan tidak ada data yang hilang.
+- Dua engine dinyalakan bersamaan: hanya satu yang bekerja, yang lain menunggu.
+- Koneksi database engine yang aktif diputus paksa (seperti PostgreSQL restart): engine mengambil kunci lagi sendiri, dan deteksi berlanjut.
+- Tidak ada tindakan yang dikirim ke perangkat dua kali, dan tidak ada alert ganda untuk bukti yang sama.
+- Web server dimatikan dengan `kill -9`: pengguna yang sedang login tetap login setelah server hidup lagi.
+- Notifikasi yang tertinggal di status "sending" karena crash kembali ke antrean.
+
+**Jam**
+- Selisih jam laptop terhadap NTP hanya 0,03 detik.
+- Penyimpanan memakai UTC dan tampilan memakai WIB secara konsisten di Django, PostgreSQL, dan template.
+
+**Temuan yang diperbaiki: serangan selama engine mati tidak terdeteksi.** Aturan hanya melihat 5–60 menit ke belakang, sehingga serangan yang terjadi saat engine mati lebih dari ~10 menit tidak pernah menjadi alert. Sekarang:
+- Saat engine mendapat kunci, ia mengejar periode sejak heartbeat terakhir: deteksi dijalankan per menit, maksimal 24 jam (`catch_up()`).
+- Hasilnya dicatat di audit log.
+- Tindakan hanya diusulkan; tidak ada yang dieksekusi untuk masa lalu.
+- Pengejaran 2 jam selesai dalam 0,3 detik.
+- Ada 3 test baru di `soc/tests_uat.py`. Seluruh suite 127 test lulus.

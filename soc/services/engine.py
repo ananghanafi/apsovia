@@ -853,6 +853,27 @@ def run_engine(n, events=None, ctx=None, backfill=False):
     return ctx
 
 
+def catch_up(since, until=None, step_s=60, max_hours=24):
+    """Detection over a period the engine missed (it was stopped or crashed). Rules only look 5-60 minutes back
+    from 'now', so without this an attack during the downtime would never become an alert. Runs the rules at
+    every minute of the gap (a step shorter than the shortest rule window, so nothing falls between steps).
+    Actions are proposed as usual (an analyst decides); nothing is executed for the past. Returns (minutes, alerts)."""
+    until = until or now()
+    start = max(since, until - timedelta(hours=max_hours))
+    if until - start < timedelta(seconds=step_s):
+        return 0, 0
+    before = Alert.objects.count()
+    n = start + timedelta(seconds=step_s)
+    while n < until:
+        run_engine(n)
+        n += timedelta(seconds=step_s)
+    minutes, new = round((until - start).total_seconds() / 60), Alert.objects.count() - before
+    aud(f"Engine caught up {minutes} min of events missed while it was stopped: {new} alert(s)"
+        + (f"; downtime longer than {max_hours} h, older events were not re-checked" if since < start else ""),
+        target="detection engine")
+    return minutes, new
+
+
 def new_ctx(n):
     return {"recent": list(Alert.objects.filter(t__gte=n - timedelta(hours=2), method__isnull=False)), "flashes": []}
 

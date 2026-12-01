@@ -278,3 +278,25 @@ class PerformanceFixes(Base):
         self.assertEqual(E.purge_old_events(batch=1), 2)
         self.assertEqual(SecurityEvent.objects.count(), 2)
         self.assertFalse(SecurityEvent.objects.filter(t__lt=n - timedelta(days=8)).exists())
+
+
+class DowntimeCatchUp(Base):
+    """Found in the resilience test: attacks while the engine was stopped were never detected."""
+
+    def test_attack_during_downtime_is_detected_after_restart(self):
+        E.launch(1, "High", E.now() - timedelta(minutes=30))
+        E.run_engine(E.now())
+        self.assertFalse(Alert.objects.filter(rule="R-1002").exists(), "outside the rule window: missed without catch-up")
+        minutes, new = E.catch_up(E.now() - timedelta(minutes=45))
+        self.assertEqual(minutes, 45)
+        self.assertTrue(Alert.objects.filter(rule="R-1002", severity="High").exists())
+        self.assertTrue(AuditLog.objects.filter(action__startswith="Engine caught up 45 min").exists())
+        self.assertFalse(ResponseAction.objects.filter(status="Executed").exists(), "nothing is executed for the past")
+
+    def test_short_gap_needs_no_catch_up(self):
+        self.assertEqual(E.catch_up(E.now() - timedelta(seconds=20)), (0, 0))
+
+    def test_catch_up_is_capped(self):
+        minutes, _ = E.catch_up(E.now() - timedelta(days=3), max_hours=2)
+        self.assertEqual(minutes, 120)
+        self.assertTrue(AuditLog.objects.filter(action__contains="older events were not re-checked").exists())
