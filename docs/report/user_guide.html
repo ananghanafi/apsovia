@@ -1,0 +1,364 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><title>APSOVIA – Petunjuk Pelaksanaan (User Guide)</title>
+<style>
+@page{size:A4;margin:15mm 14mm}
+*{box-sizing:border-box}
+body{font:10.2pt/1.5 "Helvetica Neue",Arial,sans-serif;color:#141B33;margin:0}
+h1{font-size:25pt;margin:0 0 6px;color:#0E1630}
+h2{font-size:15pt;margin:0 0 8px;color:#0E1630;border-bottom:2px solid #C77A00;padding-bottom:3px;break-after:avoid}
+h3{font-size:11.6pt;margin:14px 0 4px;color:#2B4A9C;break-after:avoid}
+h4{font-size:10.4pt;margin:10px 0 3px;color:#0E1630;break-after:avoid}
+p{margin:0 0 7px}
+.eyebrow{font-size:8.5pt;font-weight:700;letter-spacing:.16em;color:#C77A00;text-transform:uppercase}
+.sub{color:#59617A;font-size:11.5pt;margin-bottom:12px}
+.chap{break-before:page}
+.box{background:#EAF0FC;border-radius:6px;padding:8px 11px;margin:8px 0;font-size:9.7pt;break-inside:avoid}
+.warn{background:#FFF4E2;border-radius:6px;padding:8px 11px;margin:8px 0;font-size:9.7pt;break-inside:avoid}
+.crit{background:#FDECEC;border-radius:6px;padding:8px 11px;margin:8px 0;font-size:9.7pt;break-inside:avoid}
+table{border-collapse:collapse;width:100%;font-size:8.9pt;margin:6px 0 10px}
+th,td{border-bottom:1px solid #DDE2EE;padding:4px 6px;text-align:left;vertical-align:top}
+th{background:#F2F4FA;font-size:8.2pt;text-transform:uppercase;letter-spacing:.04em;color:#59617A}
+tr{break-inside:avoid}
+ol,ul{margin:0 0 8px;padding-left:19px}li{margin:2.5px 0}
+code,.k{font:8.7pt ui-monospace,Menlo,monospace;background:#F2F4FA;padding:0 3px;border-radius:3px}
+.btn{display:inline-block;font-size:8.6pt;font-weight:700;border:1px solid #2B4A9C;color:#2B4A9C;border-radius:4px;padding:0 5px;white-space:nowrap}
+figure{margin:8px 0 10px;break-inside:avoid}
+figure img{width:100%;border:1px solid #DDE2EE;border-radius:6px;display:block}
+figure.half img{width:78%;margin:0 auto}
+figcaption{font-size:8.6pt;color:#59617A;margin-top:3px}
+.toc{columns:2;column-gap:24px;font-size:9.6pt}
+.toc div{margin:2px 0;break-inside:avoid}
+.toc b{color:#C77A00;display:inline-block;width:22px}
+.step{display:flex;gap:10px;margin:6px 0;break-inside:avoid}
+.step .n{flex:0 0 26px;height:26px;border-radius:50%;background:#2B4A9C;color:#fff;font-weight:700;display:flex;align-items:center;justify-content:center;font-size:10pt}
+.step .c{flex:1}
+.sev{display:inline-block;font-size:8pt;font-weight:700;border-radius:9px;padding:0 6px;border:1px solid}
+.L{color:#2E7D32}.M{color:#B26A00}.H{color:#C2410C}.C{color:#C62828}
+.meta{font-size:8.6pt;color:#59617A;border-top:1px solid #DDE2EE;padding-top:6px;margin-top:10px}
+</style></head><body>
+
+<div class="eyebrow">APSOVIA · Cyber Security System</div>
+<h1>Petunjuk Pelaksanaan (User Guide)</h1>
+<div class="sub">Dari akses login, persiapan sistem, penanganan alert dan incident, sampai pembuatan laporan, lengkap dengan langkah dan parameter yang berlaku.</div>
+<div class="box"><b>Untuk siapa:</b> Admin, SOC Lead, Analyst, Engineer, dan Viewer yang memakai konsol APSOVIA.<br>
+<b>Versi aplikasi:</b> per 2 Desember 2026. Semua angka (batas waktu, ambang deteksi, SLA) diambil langsung dari konfigurasi aplikasi; bila Admin mengubah nilai di server, angka di lapangan bisa berbeda.<br>
+<b>Tentang gambar:</b> screenshot diambil dari lingkungan uji berisi data contoh. Di sistem produksi tidak ada tanda <i>Demo data</i> dan sakelar <i>Simulator</i>.</div>
+
+<h3>Daftar isi</h3>
+<div class="toc">
+<div><b>1</b>Pengantar, peran, dan hak akses</div>
+<div><b>2</b>Akses dan login (password, MFA, lupa password)</div>
+<div><b>3</b>Mengenal tampilan</div>
+<div><b>4</b>Persiapan awal oleh Admin</div>
+<div><b>5</b>Alur kerja harian: dari alert sampai report</div>
+<div><b>6</b>Parameter acuan</div>
+<div><b>7</b>Pemecahan masalah</div>
+<div><b>8</b>Ringkasan satu halaman</div>
+</div>
+
+<h3>Alur besar dalam satu baris</h3>
+<p><b>Login + MFA</b> → <b>Persiapan</b> (akun, aset, Protected list, sumber log) → <b>Pantau</b> (Dashboard, lonceng) → <b>Telaah alert</b> → <b>Incident</b> (Acknowledge, owner) → <b>Tindakan</b> (Response Center, persetujuan SOC Lead) → <b>Verifikasi</b> → <b>Checklist dan tahapan</b> → <b>PIR dan tutup</b> → <b>Report</b> (cetak/PDF) dan <b>Audit log</b>.</p>
+
+<!-- ======================================================= 1 -->
+<div class="chap"></div>
+<h2>1. Pengantar, peran, dan hak akses</h2>
+<p>APSOVIA adalah konsol SOC (Security Operations Center): mengumpulkan log dari perangkat kantor, mendeteksi serangan setiap detik dengan 10 aturan, lalu memandu tim menangani setiap kejadian sampai selesai dan terdokumentasi.</p>
+<h3>Peran (role)</h3>
+<table><tr><th style="width:15%">Peran</th><th style="width:38%">Tugas utama</th><th>Hak di aplikasi</th></tr>
+<tr><td><b>Admin</b></td><td>Mengelola akun, kebijakan MFA, sumber log, aturan deteksi, Protected list</td><td>Semua halaman; mengubah semua pengaturan; Audit log hanya baca</td></tr>
+<tr><td><b>SOC Lead</b></td><td>Penanda khusus pada akun Admin/Analyst</td><td>Menyetujui/menolak tindakan berisiko, mode observasi, reset pemutus arus, sakelar auto-execute</td></tr>
+<tr><td><b>Analyst</b></td><td>Memantau, menelaah alert, menangani incident</td><td>Alert, incident, Response Center, verifikasi, report; halaman lain hanya baca</td></tr>
+<tr><td><b>Engineer</b></td><td>Firewall, kerentanan, inventaris aset</td><td>Firewall &amp; IPS, Vulnerability Scan, Assets (ubah); alert/incident hanya baca</td></tr>
+<tr><td><b>Viewer</b></td><td>Manajemen, pemantau</td><td>Sebagian besar halaman, hanya baca</td></tr>
+<tr><td><b>Vendor</b></td><td>Pihak ketiga perbaikan</td><td>Hanya halaman Vulnerability Scan, hanya baca</td></tr></table>
+<p>Server menolak setiap aksi di luar hak peran, walaupun tombolnya dipaksa diklik. Setiap perubahan tercatat di <b>Audit Log</b>, yang tidak bisa diubah atau dihapus siapa pun.</p>
+
+<h3>Istilah penting</h3>
+<table><tr><th style="width:20%">Istilah</th><th>Arti</th></tr>
+<tr><td>Event</td><td>Satu catatan log, mis. satu kali login gagal</td></tr>
+<tr><td>Alert</td><td>Peringatan otomatis saat pola serangan dikenali; punya severity Low/Medium/High/Critical</td></tr>
+<tr><td>Incident</td><td>Kasus yang ditangani, dibuat otomatis untuk alert High dan Critical, atau manual</td></tr>
+<tr><td>SLA</td><td>Batas waktu respons (Acknowledge) dan penyelesaian (Closed) incident</td></tr>
+<tr><td>Response action</td><td>Usulan tindakan, mis. blokir IP, reset kredensial, isolasi host</td></tr>
+<tr><td>Protected list</td><td>IP, host, dan akun yang tidak pernah boleh diblokir, diisolasi, atau dinonaktifkan</td></tr>
+<tr><td>PIR</td><td>Post-Incident Review: akar masalah dan pelajaran, wajib sebelum incident ditutup</td></tr>
+<tr><td>MTTD / MTTA / MTTR</td><td>Rata-rata waktu mendeteksi / merespons / menyelesaikan</td></tr></table>
+
+<!-- ======================================================= 2 -->
+<div class="chap"></div>
+<h2>2. Akses dan login</h2>
+<figure class="half"><img src="guide_img/01-login.png"><figcaption>Gambar 2.1 Halaman login.</figcaption></figure>
+
+<h3>2.1 Login</h3>
+<div class="step"><div class="n">1</div><div class="c">Buka alamat konsol yang diberikan Admin, mis. <code>https://soc.namakantor.co.id</code>. Konsol hanya bisa dibuka dari jaringan yang diizinkan.</div></div>
+<div class="step"><div class="n">2</div><div class="c">Isi <b>Username or email</b> dan <b>Password</b>. Ikon mata menampilkan password yang diketik.</div></div>
+<div class="step"><div class="n">3</div><div class="c"><b>Remember me</b>: dicentang = tetap masuk sampai <b>14 hari</b> di browser itu; tidak dicentang = keluar saat browser ditutup. Jangan dicentang di komputer bersama.</div></div>
+<div class="step"><div class="n">4</div><div class="c">Klik <span class="btn">Sign in</span>. Jika MFA aktif, masukkan <b>kode 6 digit</b> dari aplikasi authenticator dalam <b>5 menit</b>; lewat dari itu, login diulang dari awal.</div></div>
+<div class="step"><div class="n">5</div><div class="c">Akun baru atau password yang baru direset Admin: Anda <b>wajib mengganti password</b> sebelum bisa membuka halaman lain.</div></div>
+
+<h3>2.2 Mengaktifkan MFA (verifikasi dua langkah)</h3>
+<p>MFA wajib bila kebijakan Zero Trust mengharuskannya (diatur Admin). Siapkan aplikasi authenticator di HP (Google Authenticator, Microsoft Authenticator, dan sejenisnya).</p>
+<ol>
+<li>Klik inisial nama di kanan atas → halaman <b>My account</b> → <span class="btn">Set up MFA</span>.</li>
+<li>Di aplikasi authenticator: <b>+</b> → <b>Scan a QR code</b>, pindai QR yang tampil.</li>
+<li>Masukkan kode 6 digit dari aplikasi untuk mengonfirmasi.</li>
+<li><b>Simpan 8 kode cadangan</b> yang ditampilkan (cetak atau simpan di password manager). Setiap kode hanya bisa dipakai sekali, untuk login saat HP tidak ada.</li>
+</ol>
+<figure><img src="guide_img/13-account.png"><figcaption>Gambar 2.2 My account: MFA, ganti password, dan daftar sesi login.</figcaption></figure>
+
+<h3>2.3 Aturan password</h3>
+<ul>
+<li>Minimal <b>8 karakter</b>, tidak mirip username/nama, tidak termasuk password umum, dan tidak hanya angka.</li>
+<li>Ganti password: <b>My account</b> → isi password lama, password baru dua kali → <span class="btn">Change password</span>. Sesi di perangkat lain otomatis dikeluarkan.</li>
+</ul>
+
+<h3>2.4 Lupa password</h3>
+<ul>
+<li>Di halaman login klik <b>Forgot password?</b>.</li>
+<li><b>Jika MFA aktif:</b> isi username, kode authenticator (atau kode cadangan), dan password baru. Password baru <b>berlaku setelah 60 menit</b>. Jika dalam 60 menit itu ada yang login dengan password lama, reset dibatalkan (mencegah reset oleh orang lain).</li>
+<li><b>Jika MFA belum aktif:</b> permintaan reset dikirim ke Admin, yang lalu memberi password sementara.</li>
+<li>Jawaban halaman ini selalu sama, baik username ada maupun tidak, agar penyerang tidak bisa menebak daftar akun.</li>
+</ul>
+
+<h3>2.5 Pengaman login dan sesi</h3>
+<table><tr><th style="width:38%">Kejadian</th><th>Yang terjadi</th></tr>
+<tr><td>Salah password/kode MFA <b>5 kali</b></td><td>Akun dikunci <b>15 menit</b>, walaupun password berikutnya benar</td></tr>
+<tr><td><b>20 kali gagal</b> dari satu alamat IP dalam <b>15 menit</b> (akun apa pun)</td><td>IP itu diblokir login sampai 15 menit</td></tr>
+<tr><td>Tidak ada aktivitas <b>30 menit</b></td><td>Otomatis keluar; login lagi</td></tr>
+<tr><td>Ingin mengeluarkan perangkat lain</td><td>My account → My sessions → <span class="btn">Sign out</span> atau <span class="btn">Sign out all other sessions</span></td></tr>
+<tr><td>Keluar</td><td>Ikon panah di kanan atas. Selalu keluar setelah selesai di komputer bersama</td></tr></table>
+
+<!-- ======================================================= 3 -->
+<div class="chap"></div>
+<h2>3. Mengenal tampilan</h2>
+<figure><img src="guide_img/02-dashboard.png"><figcaption>Gambar 3.1 Dashboard: ringkasan 7 hari dan 24 jam. Hampir semua angka dan grafik bisa diklik untuk melihat datanya.</figcaption></figure>
+<table><tr><th style="width:28%">Bagian</th><th>Fungsi</th></tr>
+<tr><td>Status engine (kanan atas)</td><td><b>Engine running</b> = deteksi berjalan. <b>Engine offline</b> = deteksi berhenti, segera hubungi Admin (setelah hidup kembali, engine memeriksa ulang sampai 24 jam yang terlewat)</td></tr>
+<tr><td>Lonceng</td><td>Alert yang belum dibaca. Klik untuk membuka; kotak merah muncul di pojok saat alert baru tiba</td></tr>
+<tr><td>Ikon matahari/bulan</td><td>Tema terang/gelap</td></tr>
+<tr><td>Penanda <i>Observation mode</i></td><td>Muncul bila tindakan otomatis sedang dihentikan (lihat 4.7)</td></tr>
+<tr><td>Menu kiri</td><td>Dikelompokkan sesuai alur: <b>Summary</b> (Dashboard), <b>Security flow</b> (Events → Engine → Alerts → Incident → Response → Verification), <b>Core features</b> (IAM, Firewall, DLP, SIEM, Log Sources, Vulnerability, Assets), <b>Intelligence &amp; Governance</b> (Threat Intel, Risk, MITRE, Standards, Playbook, Audit). Tombol « menciutkan menu</td></tr></table>
+<div class="box">Halaman memperbarui diri setiap beberapa detik. Angka Dashboard dihitung ulang paling lambat setiap <b>15 detik</b>.</div>
+
+<!-- ======================================================= 4 -->
+<div class="chap"></div>
+<h2>4. Persiapan awal oleh Admin</h2>
+<p>Dikerjakan sekali di awal, lalu diperbarui bila ada perubahan. Urutan yang disarankan:</p>
+
+<h3>4.1 Membuat akun tim</h3>
+<ol>
+<li><b>IAM &amp; MFA</b> → bagian <b>APSOVIA Accounts</b> → isi <i>New username</i>, pilih peran → <span class="btn">Create account</span>.</li>
+<li><b>Password sementara</b> tampil sekali. Berikan langsung kepada pemilik akun (bukan lewat email/chat); ia wajib menggantinya saat login pertama.</li>
+<li>Untuk penyetuju tindakan, aktifkan penanda <b>SOC Lead</b> pada akunnya.</li>
+<li>Tombol lain per akun: ubah peran, <b>Suspend</b>, reset password, reset MFA, keluarkan semua sesi, hapus.</li>
+</ol>
+<figure><img src="guide_img/12-iam.png"><figcaption>Gambar 4.1 IAM &amp; MFA.</figcaption></figure>
+
+<h3>4.2 Kebijakan MFA</h3>
+<p><b>IAM &amp; MFA</b> → <b>Zero Trust Policy</b>: dua sakelar MFA (semua akun / akun admin) <b>benar-benar diterapkan</b> saat login. Disarankan keduanya aktif. Tiga sakelar lain dipakai pada simulasi <i>Access Decision Test</i>.</p>
+
+<h3>4.3 Mengisi inventaris aset (menu Assets)</h3>
+<p>Admin atau Engineer. Satu per satu lewat form, atau impor dari Excel: <span class="btn">Download template</span> → isi → <i>File → Save As → CSV (UTF-8)</i> → pilih file → <span class="btn">Import</span>.</p>
+<table><tr><th style="width:22%">Kolom</th><th style="width:20%">Wajib</th><th>Isi dan contoh</th></tr>
+<tr><td>name / nama</td><td>Ya</td><td><b>Nama host persis seperti di log</b>, tanpa spasi, maks. 64 karakter. Contoh: <code>DC01</code>, <code>web-prod-01</code></td></tr>
+<tr><td>ip / alamat ip</td><td>Tidak</td><td>Satu atau lebih, dipisah koma/spasi (maks. 16). Contoh: <code>10.20.0.5, 10.20.0.6</code></td></tr>
+<tr><td>type / jenis</td><td>Tidak (default server)</td><td>server, database, workstation/pc, laptop, firewall, network/switch/router, security (WAF/IPS/EDR), cloud/vm, iot/printer/cctv, other</td></tr>
+<tr><td>criticality / tingkat</td><td>Tidak (default medium)</td><td><b>critical</b>/kritis, <b>high</b>/tinggi, <b>medium</b>/sedang, <b>low</b>/rendah</td></tr>
+<tr><td>protected / dilindungi</td><td>Tidak (default tidak)</td><td>yes/ya/1 = nama dan IP aset masuk Protected list</td></tr>
+<tr><td>os, owner/pic, location/lokasi, notes/keterangan</td><td>Tidak</td><td>Teks bebas (catatan maks. 300 karakter)</td></tr></table>
+<p>Pemisah koma atau titik koma diterima. Baris dengan nama yang sudah ada <b>memperbarui</b> aset itu. Baris yang salah dilaporkan per nomor baris. Ukuran file maks. 2 MB.</p>
+<figure><img src="guide_img/10-assets.png"><figcaption>Gambar 4.2 Assets: ringkasan, form tambah/ubah, impor CSV, dan tabel inventaris.</figcaption></figure>
+
+<h3>4.4 Protected list</h3>
+<p><b>Threat Intel</b> → <b>Protected list</b>: satu entri per baris untuk IP/rentang (mis. <code>10.0.0.0/8</code>), host, dan akun. Isi dengan IP kantor/VPN, gateway, DNS, server produksi, akun direksi dan akun layanan. Aset yang ditandai <i>Protected</i> di menu Assets otomatis masuk ke sini. Target di daftar ini tidak pernah diblokir, diisolasi, atau dinonaktifkan, baik manual maupun otomatis.</p>
+
+<h3>4.5 Mendaftarkan sumber log (menu Log Sources)</h3>
+<table><tr><th style="width:22%">Isian</th><th>Isi dan contoh</th></tr>
+<tr><td>Name</td><td>2–64 huruf/angka/titik/strip, mis. <code>fw-hq</code>, <code>dc-logs</code></td></tr>
+<tr><td>Log format</td><td>FortiGate · CEF (Palo Alto, Check Point, Imperva) · Windows Security · Wazuh · APSOVIA JSON · Detect automatically</td></tr>
+<tr><td>Sender IP(s)</td><td>Wajib untuk perangkat <b>syslog</b> (firewall, switch): IP pengirim. Kosongkan untuk agent HTTP</td></tr></table>
+<ol>
+<li><span class="btn">Add source</span> → untuk agent HTTP, <b>token tampil sekali</b>: klik <span class="btn">Copy</span> dan pasang di konfigurasi agent.</li>
+<li>Arahkan perangkat ke alamat di kartu <i>Where devices send logs</i>: syslog port <b>5514</b> (UDP/TCP) atau HTTPS <code>/api/ingest/</code>. Contoh konfigurasi FortiGate, Palo Alto, Fluent Bit ada di <code>docs/INGEST.md</code>.</li>
+<li>Pantau kolom <b>Status</b> (Receiving / Silent / Waiting), <b>Read</b> (persentase log terbaca, target mendekati 100%), <b>Failed</b>, dan <b>Last error</b>.</li>
+<li>Sakelar <b>Enabled</b> mematikan sumber; <span class="btn">New token</span> mengganti token (yang lama langsung tidak berlaku); <span class="btn">Delete</span> menghapus sumber (log yang sudah masuk tetap ada).</li>
+</ol>
+<div class="crit"><b>Penting:</b> log yang masuk lewat Log Sources dianggap <b>data asli</b>. Incident Critical dari data asli <b>mengirim email</b> ke penerima yang diatur di server. Beri tahu penerima sebelum perangkat pertama disambungkan.</div>
+<figure><img src="guide_img/11-sources.png"><figcaption>Gambar 4.3 Log Sources.</figcaption></figure>
+
+<h3>4.6 Aturan deteksi</h3>
+<p><b>Detection Engine</b> → daftar 10 aturan (R-1001 s.d. R-1010), masing-masing dengan sakelar nyala/mati dan persentase <i>false positive</i>. Biarkan semua menyala; matikan hanya sementara bila sebuah aturan terbukti terlalu ramai, dan catat alasannya. Ambang tiap aturan ada di Bagian 6.1.</p>
+
+<h3>4.7 Kebijakan tindakan otomatis (SOC Lead)</h3>
+<table><tr><th style="width:30%">Pengaturan</th><th>Lokasi dan arti</th></tr>
+<tr><td>Auto-execute low-risk</td><td>Response Center → Response Policy. Menyala = tindakan risiko rendah dijalankan otomatis setelah jeda <b>8 detik</b> (bisa <span class="btn">Cancel</span>)</td></tr>
+<tr><td><b>Mode observasi</b></td><td>Response Center → Automation safety. Menyala = <b>tidak ada</b> tindakan otomatis dan perintah perangkat ditahan; usulan tetap muncul. <b>Nyalakan 1–2 minggu pertama</b> saat integrasi data asli</td></tr>
+<tr><td>Pemutus arus</td><td>Otomatis berhenti jika dalam 1 jam ada lebih dari <b>20 blokir</b> atau <b>3 isolasi</b> otomatis. Pulih sendiri setelah 1 jam, atau SOC Lead menekan <span class="btn">Resume now</span></td></tr></table>
+
+<!-- ======================================================= 5 -->
+<div class="chap"></div>
+<h2>5. Alur kerja harian: dari alert sampai report</h2>
+
+<h3>Tahap 1 – Pantau</h3>
+<ul>
+<li>Awali shift dengan <b>Dashboard</b>: Blocked Attacks, Malware, Vulnerabilities, Suspicious Logins, grafik serangan, peta asal serangan, Threat Severity, Top Alerts.</li>
+<li>Perhatikan <b>lonceng</b> dan kotak peringatan merah di pojok kanan atas.</li>
+<li>Pastikan status <b>Engine running</b> dan, di Log Sources, tidak ada sumber <b>Silent</b>.</li>
+</ul>
+
+<h3>Tahap 2 – Telaah alert</h3>
+<figure><img src="guide_img/03b-alert-detail.png"><figcaption>Gambar 5.1 Detail alert: aturan, alasan severity, bukti event, incident, tindakan, pemetaan standar, status, dan aksi cepat.</figcaption></figure>
+<ol>
+<li><b>Security Alerts</b> → klik baris alert. Filter: severity, taktik MITRE, status, pencarian (ID, IP, aset, teknik).</li>
+<li>Baca <b>Severity reason</b> dan buka <b>Event evidence</b> (tombol <span class="btn">Security Events</span>) untuk melihat log aslinya.</li>
+<li>Ubah status: <span class="btn">Investigation</span> (sedang diselidiki) → <span class="btn">Containment</span> (sedang ditahan) → <span class="btn">Close</span> (selesai).</li>
+<li>Jika ternyata <b>bukan serangan</b>: tulis alasan (<b>minimal 10 karakter</b>, mis. "Pentest resmi vendor X, tiket 42") → <span class="btn">False positive</span>. Usulan tindakan yang masih menunggu otomatis ditarik.</li>
+<li>Aksi cepat: <span class="btn">Block IP</span>, <span class="btn">Isolate host</span>, <span class="btn">Create incident</span> (untuk alert Low/Medium yang tetap perlu ditangani).</li>
+</ol>
+<div class="warn">Selama konektor perangkat belum dipasang, Block IP dan Isolate hanya <b>tercatat di APSOVIA</b>. Lakukan juga di firewall/EDR secara manual (pesan kuning di layar mengingatkan hal ini).</div>
+
+<h3>Tahap 3 – Tangani incident</h3>
+<p>Incident dibuat <b>otomatis</b> untuk alert High dan Critical (alert terkait aset/teknik yang sama digabung ke incident yang masih terbuka), atau manual lewat <b>Security Incident</b> → isi judul → pilih severity → <span class="btn">Create incident</span>.</p>
+<figure><img src="guide_img/04b-incident-detail.png"><figcaption>Gambar 5.2 Kepala incident: enam tahap, tombol utama, dan jam SLA.</figcaption></figure>
+<ol>
+<li>Klik <span class="btn">Acknowledge</span> secepatnya: jam <b>SLA respons</b> berhenti dan Anda menjadi penanggung jawab.</li>
+<li>Pilih <b>Owner</b> (penanggung jawab) dan sesuaikan <b>Severity</b> bila perlu (jam SLA dihitung ulang).</li>
+<li><span class="btn">Escalate</span>: menaikkan severity satu tingkat dan mengirim email eskalasi (hanya untuk incident dari data asli). <span class="btn">Update management</span>: mengirim email kabar perkembangan.</li>
+<li>Tulis temuan di <b>Incident Timeline</b> → <span class="btn">Add note</span>.</li>
+</ol>
+<table><tr><th>Severity</th><th>SLA respons (Acknowledge)</th><th>SLA penyelesaian (Closed)</th></tr>
+<tr><td><span class="sev C">Critical</span></td><td>15 menit</td><td>4 jam</td></tr>
+<tr><td><span class="sev H">High</span></td><td>30 menit</td><td>8 jam</td></tr>
+<tr><td><span class="sev M">Medium</span></td><td>2 jam</td><td>24 jam</td></tr>
+<tr><td><span class="sev L">Low</span></td><td>8 jam</td><td>3 hari</td></tr></table>
+<p>SLA respons yang terlewat otomatis dicatat di timeline dan dieskalasikan ke SOC Lead.</p>
+
+<h3>Tahap 4 – Jalankan tindakan (Response Center)</h3>
+<figure><img src="guide_img/05-response.png"><figcaption>Gambar 5.3 Response Center: kebijakan, peran Anda, dan daftar tindakan.</figcaption></figure>
+<table><tr><th style="width:24%">Jenis usulan</th><th>Yang terjadi</th><th style="width:24%">Siapa</th></tr>
+<tr><td>Risiko <b>rendah</b>, tanpa persetujuan</td><td>Dijalankan otomatis setelah jeda 8 detik (kecuali mode observasi menyala atau target ada di Protected list). <span class="btn">Cancel</span> selama jeda</td><td>Mesin; Analyst bisa batalkan</td></tr>
+<tr><td>Tanpa persetujuan, risiko sedang</td><td>Status <i>Recommended</i>, dijalankan dengan <span class="btn">Execute</span></td><td>Analyst/Admin</td></tr>
+<tr><td>Perlu persetujuan</td><td>Status <i>Awaiting approval</i> → <span class="btn">Approve</span> (langsung dijalankan) atau <span class="btn">Reject</span></td><td><b>Hanya SOC Lead</b></td></tr></table>
+<p>Tindakan ke target di Protected list selalu <b>ditolak</b> dan dicatat. Blokir IP berlaku <b>24 jam</b> lalu dicabut otomatis. Blokir manual di Threat Intel bisa dipilih 1 jam, 24 jam, 7 hari, atau permanen; <span class="btn">Unblock</span> untuk mencabut lebih awal. Host yang diisolasi dilepas dengan <span class="btn">Release</span> di kartu Assets, IOC &amp; Impact pada incident.</p>
+
+<h3>Tahap 5 – Verifikasi</h3>
+<p><b>25 detik</b> setelah tindakan dijalankan, APSOVIA memeriksa apakah masih ada aktivitas serangan dari target itu. Hasilnya <span class="sev L">Verified</span> (berhenti) atau <span class="sev C">Verification failed</span> (masih berlanjut, perlu tindakan tambahan). Bisa juga dijalankan manual dengan <span class="btn">Verify</span>. Ringkasannya ada di <b>Verification &amp; Reporting</b>.</p>
+
+<h3>Tahap 6 – Selesaikan checklist dan naikkan tahap</h3>
+<figure><img src="guide_img/04c-incident-work.png"><figcaption>Gambar 5.4 Timeline dan Response Checklist (NIST SP 800-61).</figcaption></figure>
+<table><tr><th style="width:18%">Tahap</th><th>Tugas yang harus dicentang sebelum maju</th></tr>
+<tr><td>1. Triage</td><td>Pastikan bukan false positive · tetapkan severity dan dampak · kumpulkan log dan bukti awal</td></tr>
+<tr><td>2. Containment</td><td>Isolasi aset terdampak · blokir IOC di firewall/WAF · cabut sesi dan reset kredensial terkait</td></tr>
+<tr><td>3. Eradication</td><td>Hapus malware dan persistence · patch celah yang dieksploitasi · pastikan IOC sudah tidak ada</td></tr>
+<tr><td>4. Recovery</td><td>Pulihkan dari backup bersih · pantau ketat 48 jam · pastikan layanan normal</td></tr>
+<tr><td>5. Post-incident</td><td>Susun laporan · lessons learned · perbarui aturan deteksi dan playbook</td></tr></table>
+<p>Klik <span class="btn">Advance to …</span> untuk maju; sistem menolak bila masih ada tugas tahap itu yang belum dicentang. Untuk tugas teknis di perangkat, catat hasilnya di timeline (mis. <span class="btn">Record manual credential reset</span> setelah reset di Active Directory).</p>
+
+<h3>Tahap 7 – PIR dan menutup incident</h3>
+<ol>
+<li>Di tahap Post-incident, isi <b>Post-Incident Review</b>: pilih akar masalah (Phishing / social engineering · Weak or stolen credentials · Unpatched vulnerability · Misconfiguration · Insider / human error · Unknown yet) dan tulis pelajaran → simpan.</li>
+<li><span class="btn">Advance to Closed</span>. Tanpa PIR, incident tidak bisa ditutup.</li>
+<li>Bila serangan berulang setelah ditutup: tulis alasan (<b>minimal 10 karakter</b>) → <span class="btn">Reopen incident</span>. Incident kembali ke Containment.</li>
+</ol>
+
+<h3>Tahap 8 – Report</h3>
+<figure><img src="guide_img/07b-report.png"><figcaption>Gambar 5.5 Incident Report siap cetak.</figcaption></figure>
+<ol>
+<li><b>Verification &amp; Reporting</b> → kartu <b>Incident Report</b> → pilih incident → <span class="btn">Generate report</span>.</li>
+<li>Isi laporan: (1) ringkasan, (2) deteksi dan bukti, (3) kronologi, (4) tindakan dan hasil verifikasi, (5) pemetaan standar (MITRE, OWASP, ISO 27001, NIST CSF, CIS), (6) lessons learned dari PIR.</li>
+<li><span class="btn">Print / save as PDF</span> → pilih <i>Save as PDF</i> di jendela cetak browser.</li>
+<li>Untuk laporan berkala, lihat <b>Reporting KPIs</b> di halaman yang sama: MTTD, MTTA, MTTR, tingkat keberhasilan verifikasi, dan cakupan metode serangan.</li>
+<li>Jejak audit: <b>Audit Log</b> → filter → <span class="btn">Export CSV</span> (ekspor juga tercatat di log).</li>
+</ol>
+
+<!-- ======================================================= 6 -->
+<div class="chap"></div>
+<h2>6. Parameter acuan</h2>
+<h3>6.1 Aturan deteksi dan ambang severity</h3>
+<table><tr><th style="width:17%">Aturan (jendela)</th><th style="width:21%"><span class="sev L">Low</span></th><th style="width:21%"><span class="sev M">Medium</span></th><th style="width:21%"><span class="sev H">High</span></th><th><span class="sev C">Critical</span></th></tr>
+<tr><td><b>R-1001</b> Brute force (10 mnt)</td><td>≥ 3 login gagal dari satu sumber</td><td>≥ 5 login gagal</td><td>≥ 10 gagal, atau ≥ 5 pada akun admin</td><td>Login berhasil setelah ≥ 5 gagal</td></tr>
+<tr><td><b>R-1002</b> SQL injection (10 mnt)</td><td>1–4 payload diblokir WAF</td><td>≥ 5 payload dari satu sumber</td><td>≥ 10 payload, atau tool otomatis (sqlmap)</td><td>Indikasi injeksi berhasil (error DB di respons)</td></tr>
+<tr><td><b>R-1003</b> Serangan web (10 mnt)</td><td>1–2 XSS / path traversal diblokir</td><td>≥ 3 percobaan atau gabungan beberapa jenis</td><td>Payload RCE (command injection, JNDI)</td><td>RCE berhasil (webshell / reverse connection)</td></tr>
+<tr><td><b>R-1004</b> Port scan (5 mnt)</td><td>≥ 10 port berbeda</td><td>≥ 50 port</td><td>≥ 200 port, atau dari host internal</td><td>Scan lalu percobaan exploit di port itu</td></tr>
+<tr><td><b>R-1005</b> DoS/DDoS (5 mnt)</td><td>Trafik ≥ 2× normal</td><td>≥ 3× normal</td><td>≥ 10× normal, atau ≥ 100 IP sumber</td><td>Layanan turun (health check gagal)</td></tr>
+<tr><td><b>R-1006</b> Malware (30 mnt)</td><td>PUA/adware dikarantina</td><td>Malware dikarantina otomatis</td><td>Malware berjalan / gagal dikarantina</td><td>Perilaku ransomware atau menyebar ke ≥ 2 host</td></tr>
+<tr><td><b>R-1007</b> Pembajakan akun (60 mnt)</td><td>Login dari perangkat baru</td><td>Negara baru, atau di luar jam kerja (akun admin)</td><td>Impossible travel (≥ 2 negara &lt; 60 mnt)</td><td>Aksi istimewa setelah login janggal</td></tr>
+<tr><td><b>R-1008</b> Sniffing/MITM (15 mnt)</td><td>1 anomali ARP</td><td>ARP spoofing berulang</td><td>Sertifikat TLS tidak cocok / SSL stripping</td><td>Kredensial tersadap di segmen admin/keuangan</td></tr>
+<tr><td><b>R-1009</b> Phishing (60 mnt)</td><td>Email phishing diblokir/dilaporkan</td><td>User mengklik link</td><td>Kredensial dimasukkan / lampiran dibuka</td><td>Lalu login janggal oleh user yang sama</td></tr>
+<tr><td><b>R-1010</b> Penghapusan log (30 mnt)</td><td>Jeda log tak wajar dari satu sumber</td><td>Agent keamanan berhenti di satu host</td><td>Log dihapus / aturan keamanan dimatikan</td><td>Audit dimatikan di ≥ 2 host, atau log dihapus di host yang diserang</td></tr></table>
+<p>Alert <b>Low</b> tidak memunculkan usulan tindakan; <b>Medium</b> memunculkan tindakan pertama saja; <b>High/Critical</b> memunculkan semua tindakan dan membuka incident.</p>
+
+<h3>6.2 Usulan tindakan per aturan</h3>
+<table><tr><th style="width:17%">Aturan</th><th>Tindakan (risiko · cara jalan)</th></tr>
+<tr><td>R-1001</td><td>Blokir IP sumber (rendah · otomatis) · Wajib MFA dan reset kredensial (sedang · persetujuan) · Nonaktifkan akun (tinggi · persetujuan)</td></tr>
+<tr><td>R-1002</td><td>Aturan WAF SQLi (rendah · otomatis) · Blokir IP (rendah · otomatis) · Perbaiki query dan patch aplikasi (sedang · persetujuan)</td></tr>
+<tr><td>R-1003</td><td>Perketat WAF (rendah · otomatis) · Blokir IP (rendah · otomatis) · Isolasi web server (sedang · persetujuan) · Patch dan audit webshell (sedang · persetujuan)</td></tr>
+<tr><td>R-1004</td><td>Blokir IP scanner (rendah · otomatis) · Perketat ACL/segmentasi (sedang · persetujuan) · Patch layanan (sedang · persetujuan)</td></tr>
+<tr><td>R-1005</td><td>Rate limiting (rendah · otomatis) · Blokir sumber dominan (rendah · otomatis) · Alihkan ke CDN/scrubbing (sedang · persetujuan)</td></tr>
+<tr><td>R-1006</td><td>Karantina file (rendah · otomatis) · Isolasi host (sedang · persetujuan) · Pulihkan dari backup (sedang · persetujuan)</td></tr>
+<tr><td>R-1007</td><td>Cabut sesi (rendah · otomatis) · Step-up MFA (sedang · Execute manual) · Nonaktifkan akun dan reset (tinggi · persetujuan)</td></tr>
+<tr><td>R-1008</td><td>Dynamic ARP Inspection / isolasi port (sedang · persetujuan) · Paksa TLS/HSTS (sedang · Execute manual) · Reset kredensial tersadap (tinggi · persetujuan)</td></tr>
+<tr><td>R-1009</td><td>Tarik email dan blokir pengirim (rendah · otomatis) · Reset kredensial (sedang · persetujuan) · Kirim edukasi (rendah · otomatis)</td></tr>
+<tr><td>R-1010</td><td>Nyalakan lagi agent keamanan (sedang · Execute manual) · Teruskan log ke penyimpanan permanen (rendah · otomatis) · Isolasi host (sedang · persetujuan)</td></tr></table>
+
+<h3>6.3 Batas dan waktu sistem</h3>
+<table><tr><th style="width:44%">Parameter</th><th style="width:18%">Nilai</th><th>Keterangan</th></tr>
+<tr><td>Salah login sebelum akun dikunci / lama kunci</td><td>5 kali / 15 menit</td><td>Berlaku juga untuk kode MFA</td></tr>
+<tr><td>Gagal login per IP / jendela</td><td>20 / 15 menit</td><td>Lintas semua akun</td></tr>
+<tr><td>Batas waktu memasukkan kode MFA</td><td>5 menit</td><td>Setelah password benar</td></tr>
+<tr><td>Keluar otomatis bila tidak aktif</td><td>30 menit</td><td></td></tr>
+<tr><td>Remember me</td><td>14 hari</td><td></td></tr>
+<tr><td>Jeda reset password mandiri</td><td>60 menit</td><td>Batal bila login dengan password lama</td></tr>
+<tr><td>Kode cadangan MFA</td><td>8 kode</td><td>Masing-masing sekali pakai</td></tr>
+<tr><td>Jeda sebelum tindakan otomatis</td><td>8 detik</td><td>Bisa dibatalkan</td></tr>
+<tr><td>Verifikasi setelah tindakan</td><td>25 detik</td><td></td></tr>
+<tr><td>Masa berlaku blokir otomatis</td><td>24 jam</td><td>Manual: 1 jam / 24 jam / 7 hari / permanen</td></tr>
+<tr><td>Pemutus arus</td><td>20 blokir / 3 isolasi per jam</td><td>Pulih setelah 1 jam atau Resume now</td></tr>
+<tr><td>Penyimpanan event</td><td>8 hari</td><td>Lalu dihapus otomatis; incident, alert, audit tetap</td></tr>
+<tr><td>Pemeriksaan ulang saat engine hidup kembali</td><td>maks. 24 jam</td><td>Dicatat di Audit Log</td></tr>
+<tr><td>Pembaruan angka Dashboard</td><td>15 detik</td><td></td></tr>
+<tr><td>Kiriman log HTTP</td><td>1 MB / 5.000 baris</td><td>Per permintaan</td></tr>
+<tr><td>Port syslog</td><td>5514 UDP/TCP</td><td>Hanya dari IP terdaftar</td></tr>
+<tr><td>Jam perangkat yang ditolak</td><td>&gt; 24 jam lalu / &gt; 5 menit ke depan</td><td>Diganti waktu terima</td></tr>
+<tr><td>Zona waktu tampilan</td><td>Asia/Jakarta (WIB)</td><td>Disimpan dalam UTC</td></tr></table>
+
+<!-- ======================================================= 7 -->
+<div class="chap"></div>
+<h2>7. Pemecahan masalah</h2>
+<table><tr><th style="width:32%">Gejala</th><th>Penyebab dan langkah</th></tr>
+<tr><td>"Account temporarily locked." saat login</td><td>5 kali salah. Tunggu 15 menit, atau minta Admin memeriksa. Jika bukan Anda yang mencoba, laporkan ke SOC Lead</td></tr>
+<tr><td>"Too many failed attempts from your network"</td><td>20 kegagalan dari IP yang sama dalam 15 menit. Tunggu maksimal 15 menit</td></tr>
+<tr><td>Kode MFA selalu salah</td><td>Jam HP tidak tepat: aktifkan waktu otomatis di HP. Atau pakai kode cadangan, lalu minta Admin reset MFA</td></tr>
+<tr><td>Tiba-tiba kembali ke halaman login</td><td>Tidak aktif 30 menit, atau sesi dikeluarkan dari perangkat lain/oleh Admin</td></tr>
+<tr><td>Tombol tidak ada / "Your role has read-only access"</td><td>Di luar hak peran Anda (Bagian 1)</td></tr>
+<tr><td>"Only the SOC Lead can approve"</td><td>Akun Anda tidak memiliki penanda SOC Lead</td></tr>
+<tr><td>Tindakan ditolak "on the protected list"</td><td>Target sengaja dilindungi. Bila memang harus ditindak, Admin mengubah Protected list dulu (tercatat di audit)</td></tr>
+<tr><td>Tidak bisa maju tahap incident</td><td>Masih ada tugas tahap itu yang belum dicentang, atau PIR belum disimpan (sebelum Closed)</td></tr>
+<tr><td>"Engine offline" di kanan atas</td><td>Deteksi berhenti. Hubungi Admin untuk menyalakan layanan engine; periode yang terlewat diperiksa ulang otomatis (maks. 24 jam)</td></tr>
+<tr><td>Sumber log "Silent"</td><td>Tidak ada log 15 menit terakhir: cek perangkat, jaringan, port 5514/443, dan sakelar Enabled</td></tr>
+<tr><td>Kolom Read rendah / Failed naik</td><td>Format yang dipilih tidak cocok dengan yang dikirim perangkat. Lihat Last error; ganti format atau minta penyesuaian parser</td></tr>
+<tr><td>Aset "No logs in 24 h"</td><td>Nama aset tidak sama dengan nama host di log, atau perangkat tidak mengirim log</td></tr>
+<tr><td>Email Critical tidak datang</td><td>Hanya incident Critical dari <b>data asli</b> yang mengirim email. Cek riwayat di Audit Log → Email notification history; status <i>failed</i> menampilkan alasannya</td></tr></table>
+
+<!-- ======================================================= 8 -->
+<div class="chap"></div>
+<h2>8. Ringkasan satu halaman</h2>
+<table><tr><th style="width:5%">#</th><th style="width:24%">Tahap</th><th style="width:15%">Siapa</th><th style="width:22%">Di mana</th><th>Parameter kunci</th></tr>
+<tr><td>1</td><td>Login + MFA</td><td>Semua</td><td>/login, My account</td><td>5x salah = kunci 15 mnt · MFA 5 mnt · idle 30 mnt</td></tr>
+<tr><td>2</td><td>Akun tim dan peran</td><td>Admin</td><td>IAM &amp; MFA</td><td>Password sementara sekali tampil · wajib ganti</td></tr>
+<tr><td>3</td><td>Inventaris aset</td><td>Admin, Engineer</td><td>Assets</td><td>Nama = nama host di log · critical → Protected</td></tr>
+<tr><td>4</td><td>Protected list</td><td>Admin</td><td>Threat Intel</td><td>IP kantor/VPN, server inti, akun penting</td></tr>
+<tr><td>5</td><td>Sumber log</td><td>Admin</td><td>Log Sources</td><td>Syslog 5514 · HTTPS + token · Read ≈ 100%</td></tr>
+<tr><td>6</td><td>Kebijakan otomatis</td><td>SOC Lead</td><td>Response Center</td><td>Observasi 1–2 minggu pertama · jeda 8 dtk · 20/3 per jam</td></tr>
+<tr><td>7</td><td>Pantau</td><td>Analyst</td><td>Dashboard, lonceng</td><td>Engine running · tidak ada sumber Silent</td></tr>
+<tr><td>8</td><td>Telaah alert</td><td>Analyst</td><td>Security Alerts</td><td>False positive: alasan ≥ 10 karakter</td></tr>
+<tr><td>9</td><td>Incident</td><td>Analyst</td><td>Security Incident</td><td>Acknowledge dalam SLA: 15 mnt / 30 mnt / 2 jam / 8 jam</td></tr>
+<tr><td>10</td><td>Tindakan</td><td>Analyst, SOC Lead</td><td>Response Center</td><td>Persetujuan untuk risiko tinggi · blokir 24 jam</td></tr>
+<tr><td>11</td><td>Verifikasi</td><td>Otomatis</td><td>Verification &amp; Reporting</td><td>25 detik setelah tindakan</td></tr>
+<tr><td>12</td><td>Checklist dan tahap</td><td>Analyst</td><td>Security Incident</td><td>15 tugas dalam 5 tahap</td></tr>
+<tr><td>13</td><td>PIR dan tutup</td><td>Analyst</td><td>Security Incident</td><td>PIR wajib · selesai dalam SLA: 4 jam / 8 jam / 24 jam / 3 hari</td></tr>
+<tr><td>14</td><td>Report</td><td>Analyst, Viewer</td><td>Verification &amp; Reporting</td><td>Print / save as PDF · KPI MTTD/MTTA/MTTR</td></tr>
+<tr><td>15</td><td>Audit</td><td>Admin, Analyst</td><td>Audit Log</td><td>Export CSV · tidak bisa diubah</td></tr></table>
+
+<div class="meta">Disusun dari kode dan konfigurasi APSOVIA per 2 Desember 2026. Dokumen terkait: <code>docs/report/APSOVIA_Cara_Kerja_Log_dan_Aset.pdf</code>, <code>docs/report/APSOVIA_Topologi_dan_Arsitektur.pdf</code>, <code>docs/INGEST.md</code> (menyambungkan perangkat), <code>deploy/README.md</code> (instalasi server).</div>
+</body></html>
