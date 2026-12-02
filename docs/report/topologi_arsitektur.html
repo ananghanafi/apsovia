@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><title>APSOVIA – Topologi dan Arsitektur</title>
+<style>
+@page{size:A4;margin:15mm 14mm}
+*{box-sizing:border-box}
+body{font:10.3pt/1.5 "Helvetica Neue",Arial,sans-serif;color:#141B33;margin:0}
+h1{font-size:23pt;margin:0 0 4px;color:#0E1630}
+h2{font-size:14pt;margin:18px 0 6px;color:#0E1630;border-bottom:2px solid #C77A00;padding-bottom:3px;break-after:avoid}
+h3{font-size:11.3pt;margin:12px 0 4px;color:#2B4A9C;break-after:avoid}
+p{margin:0 0 7px}
+.eyebrow{font-size:8.5pt;font-weight:700;letter-spacing:.16em;color:#C77A00;text-transform:uppercase}
+.sub{color:#59617A;font-size:11pt;margin-bottom:8px}
+.box{background:#EAF0FC;border-radius:6px;padding:8px 11px;margin:8px 0;font-size:9.7pt}
+.warn{background:#FFF4E2;border-radius:6px;padding:8px 11px;margin:8px 0;font-size:9.7pt}
+.ans{background:#E7F4EA;border-left:4px solid #2E7D32;border-radius:0 6px 6px 0;padding:9px 12px;margin:8px 0}
+.fig{margin:6px 0 2px;break-inside:avoid}
+.cap{font-size:8.7pt;color:#59617A;margin:2px 0 10px}
+table{border-collapse:collapse;width:100%;font-size:9pt;margin:6px 0 10px}
+th,td{border-bottom:1px solid #DDE2EE;padding:4.5px 6px;text-align:left;vertical-align:top}
+th{background:#F2F4FA;font-size:8.4pt;text-transform:uppercase;letter-spacing:.04em;color:#59617A}
+tr{break-inside:avoid}
+ol,ul{margin:0 0 8px;padding-left:18px}li{margin:2px 0}
+code{font:8.8pt ui-monospace,Menlo,monospace;background:#F2F4FA;padding:0 3px;border-radius:3px}
+.pb{break-before:page}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:8.8pt;color:#59617A;margin:2px 0 6px}
+.legend i{display:inline-block;width:22px;height:0;border-top:2px solid;vertical-align:middle;margin-right:5px}
+svg text{font-family:"Helvetica Neue",Arial,sans-serif}
+.meta{font-size:8.8pt;color:#59617A;border-top:1px solid #DDE2EE;padding-top:6px;margin-top:8px}
+</style></head><body>
+
+<div class="eyebrow">APSOVIA · Cyber Security System</div>
+<h1>Topologi, Cara Kerja, dan Arsitektur IT</h1>
+<div class="sub">Posisi APSOVIA di jaringan, perangkat yang dipantau, alur kerja aplikasi, pemisahan log server, serta teknologi dan framework yang dipakai.</div>
+
+<h2>Ringkasan jawaban</h2>
+<table>
+<tr><th style="width:30%">Pertanyaan</th><th>Jawaban singkat</th></tr>
+<tr><td>Di mana posisi APSOVIA?</td><td>Di <b>zona keamanan/manajemen (VLAN SOC)</b> yang terpisah dari jaringan pengguna dan server. Perangkat lain hanya boleh <i>mengirim log</i> ke sana; APSOVIA tidak diakses dari internet. (Gambar 1)</td></tr>
+<tr><td>Bagaimana cara kerjanya?</td><td>Log masuk lewat syslog atau HTTPS → dibaca dan disimpan → mesin deteksi memeriksa setiap detik → alert dan incident → tindakan, verifikasi, dan laporan. Engine, penerima syslog, dan web berjalan sebagai proses terpisah dengan satu database. (Gambar 2)</td></tr>
+<tr><td>Apakah log server dipisah dari APSOVIA?</td><td><b>Saat ini tidak</b>: APSOVIA sendiri menerima log dan menyimpannya 8 hari. <b>Rekomendasi: dipisah</b>, dengan server log pusat untuk arsip jangka panjang, sementara APSOVIA menerima salinan untuk deteksi. (Bagian 3, Gambar 3)</td></tr>
+<tr><td>Teknologi apa yang dipakai?</td><td>Python 3.13 · <b>Django 5.2 (LTS)</b> · PostgreSQL · gunicorn · nginx · systemd. Tampilan dirender di server (template Django) dengan JavaScript murni tanpa framework frontend. (Bagian 4)</td></tr>
+</table>
+<div class="warn"><b>Catatan:</b> denah jaringan kantor yang sebenarnya belum tersedia. Topologi di bawah adalah <b>rancangan acuan</b> berdasarkan perangkat yang didukung APSOVIA. Nama zona, alamat IP, dan perangkat perlu disesuaikan dengan jaringan Anda.</div>
+
+<h2>1. Topologi: posisi APSOVIA dan perangkat yang dipantau</h2>
+<div class="legend"><span><i style="border-color:#8A93AB"></i>jalur jaringan</span><span><i style="border-color:#C77A00;border-top-style:dashed"></i>log yang dikirim ke APSOVIA</span><span><i style="border-color:#2B4A9C"></i>akses analis (HTTPS)</span><span><i style="border-color:#2E7D32;border-top-style:dashed"></i>backup</span></div>
+<div class="fig">
+<svg viewBox="0 0 680 640" width="100%" role="img" aria-label="Topologi jaringan">
+<defs>
+<marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8A93AB"/></marker>
+<marker id="ao" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#C77A00"/></marker>
+<marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#2B4A9C"/></marker>
+<marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#2E7D32"/></marker>
+</defs>
+<g font-size="10">
+<!-- internet -->
+<rect x="250" y="8" width="180" height="40" rx="20" fill="#F2F4FA" stroke="#8A93AB"/><text x="340" y="25" text-anchor="middle" font-weight="700">Internet</text><text x="340" y="39" text-anchor="middle" fill="#59617A">pengguna luar · penyerang</text>
+<rect x="490" y="8" width="180" height="40" rx="8" fill="#F2F4FA" stroke="#8A93AB"/><text x="580" y="25" text-anchor="middle" font-weight="700">Layanan luar</text><text x="580" y="39" text-anchor="middle" fill="#59617A">Blast Gateway (email) · NTP</text>
+<path d="M340 48 V66" stroke="#8A93AB" marker-end="url(#a)"/>
+<!-- edge -->
+<rect x="230" y="68" width="220" height="44" rx="8" fill="#FFF4E2" stroke="#C77A00"/><text x="340" y="86" text-anchor="middle" font-weight="700">Firewall perimeter (mis. FortiGate)</text><text x="340" y="102" text-anchor="middle" fill="#59617A">IPS · VPN · filter internet</text>
+<path d="M340 112 V128" stroke="#8A93AB" marker-end="url(#a)"/>
+<rect x="250" y="130" width="180" height="26" rx="6" fill="#F2F4FA" stroke="#8A93AB"/><text x="340" y="147" text-anchor="middle" font-weight="700">Core switch / VLAN</text>
+<path d="M260 143 H115 V168" fill="none" stroke="#8A93AB" marker-end="url(#a)"/><path d="M340 156 V168" stroke="#8A93AB" marker-end="url(#a)"/><path d="M420 143 H565 V168" fill="none" stroke="#8A93AB" marker-end="url(#a)"/>
+<!-- zones -->
+<rect x="10" y="170" width="210" height="178" rx="10" fill="#fff" stroke="#8A93AB" stroke-dasharray="5 3"/><text x="20" y="188" font-weight="700" fill="#2B4A9C">DMZ</text>
+<rect x="22" y="196" width="186" height="28" rx="5" fill="#EAF0FC" stroke="#2B4A9C"/><text x="115" y="214" text-anchor="middle">Web / aplikasi publik</text>
+<rect x="22" y="230" width="186" height="28" rx="5" fill="#EAF0FC" stroke="#2B4A9C"/><text x="115" y="248" text-anchor="middle">WAF (mis. FortiWeb, Imperva)</text>
+<rect x="22" y="264" width="186" height="28" rx="5" fill="#EAF0FC" stroke="#2B4A9C"/><text x="115" y="282" text-anchor="middle">Mail gateway</text>
+<text x="115" y="312" text-anchor="middle" fill="#59617A">log: syslog / CEF · Wazuh agent</text><text x="115" y="328" text-anchor="middle" fill="#59617A">untuk Linux</text>
+
+<rect x="235" y="170" width="210" height="178" rx="10" fill="#fff" stroke="#8A93AB" stroke-dasharray="5 3"/><text x="245" y="188" font-weight="700" fill="#2B4A9C">Server farm</text>
+<rect x="247" y="196" width="186" height="28" rx="5" fill="#EAF0FC" stroke="#2B4A9C"/><text x="340" y="214" text-anchor="middle">Domain controller (AD)</text>
+<rect x="247" y="230" width="186" height="28" rx="5" fill="#EAF0FC" stroke="#2B4A9C"/><text x="340" y="248" text-anchor="middle">Database &amp; aplikasi internal</text>
+<rect x="247" y="264" width="186" height="28" rx="5" fill="#EAF0FC" stroke="#2B4A9C"/><text x="340" y="282" text-anchor="middle">File server · EDR console</text>
+<text x="340" y="312" text-anchor="middle" fill="#59617A">log: Windows Security via agent</text><text x="340" y="328" text-anchor="middle" fill="#59617A">(Winlogbeat / NXLog / Wazuh)</text>
+
+<rect x="460" y="170" width="210" height="178" rx="10" fill="#fff" stroke="#8A93AB" stroke-dasharray="5 3"/><text x="470" y="188" font-weight="700" fill="#2B4A9C">LAN pengguna</text>
+<rect x="472" y="196" width="186" height="28" rx="5" fill="#EAF0FC" stroke="#2B4A9C"/><text x="565" y="214" text-anchor="middle">PC &amp; laptop karyawan</text>
+<rect x="472" y="230" width="186" height="28" rx="5" fill="#EAF0FC" stroke="#2B4A9C"/><text x="565" y="248" text-anchor="middle">Switch akses · Wi-Fi AP</text>
+<rect x="472" y="264" width="186" height="28" rx="5" fill="#EAF0FC" stroke="#2B4A9C"/><text x="565" y="282" text-anchor="middle">Printer · CCTV · IoT</text>
+<text x="565" y="312" text-anchor="middle" fill="#59617A">log: agent di PC penting,</text><text x="565" y="328" text-anchor="middle" fill="#59617A">syslog dari switch &amp; AP</text>
+
+<!-- log flows to collector -->
+<path d="M115 348 V392 H255 V404" fill="none" stroke="#C77A00" stroke-dasharray="5 3" marker-end="url(#ao)"/>
+<path d="M340 348 V404" stroke="#C77A00" stroke-dasharray="5 3" marker-end="url(#ao)"/>
+<path d="M565 348 V392 H425 V404" fill="none" stroke="#C77A00" stroke-dasharray="5 3" marker-end="url(#ao)"/>
+<path d="M450 90 H676 V392 H440" fill="none" stroke="#C77A00" stroke-dasharray="5 3" marker-end="url(#ao)"/>
+<text x="668" y="384" fill="#C77A00" font-size="9" text-anchor="end">syslog firewall</text>
+<text x="352" y="372" fill="#C77A00" font-size="9">syslog 5514 · HTTPS 443</text>
+
+<!-- SOC zone -->
+<rect x="10" y="406" width="660" height="226" rx="10" fill="#FAFBFE" stroke="#2E7D32" stroke-width="1.5"/><text x="20" y="424" font-weight="700" fill="#2E7D32">Zona keamanan / manajemen (VLAN SOC): hanya menerima log, tidak terbuka ke internet</text>
+<rect x="170" y="434" width="340" height="40" rx="8" fill="#FFF4E2" stroke="#C77A00"/><text x="340" y="451" text-anchor="middle" font-weight="700">Log collector &amp; arsip (direkomendasikan)</text><text x="340" y="466" text-anchor="middle" fill="#59617A">simpan log mentah 1 tahun · teruskan salinan ke APSOVIA</text>
+<path d="M340 474 V492" stroke="#C77A00" stroke-dasharray="5 3" marker-end="url(#ao)"/>
+<rect x="110" y="494" width="300" height="74" rx="8" fill="#EAF0FC" stroke="#2B4A9C" stroke-width="1.5"/><text x="260" y="512" text-anchor="middle" font-weight="700" font-size="11">Server aplikasi APSOVIA</text><text x="260" y="528" text-anchor="middle" fill="#59617A">nginx (HTTPS) · gunicorn · Django</text><text x="260" y="543" text-anchor="middle" fill="#59617A">engine deteksi · penerima syslog</text><text x="260" y="558" text-anchor="middle" fill="#2E7D32">email keluar → Blast Gateway (443)</text>
+<rect x="450" y="494" width="210" height="44" rx="8" fill="#EAF0FC" stroke="#2B4A9C"/><text x="555" y="512" text-anchor="middle" font-weight="700">Server database</text><text x="555" y="528" text-anchor="middle" fill="#59617A">PostgreSQL (port 5432)</text>
+<path d="M410 516 H448" stroke="#8A93AB" marker-end="url(#a)"/>
+<rect x="450" y="548" width="210" height="44" rx="8" fill="#E7F4EA" stroke="#2E7D32"/><text x="555" y="566" text-anchor="middle" font-weight="700">Penyimpanan backup</text><text x="555" y="582" text-anchor="middle" fill="#59617A">terenkripsi · salinan di luar lokasi</text>
+<path d="M555 538 V546" stroke="#2E7D32" stroke-dasharray="3 2" marker-end="url(#ag)"/>
+<rect x="20" y="582" width="200" height="40" rx="8" fill="#fff" stroke="#2B4A9C"/><text x="120" y="599" text-anchor="middle" font-weight="700">PC analis SOC</text><text x="120" y="614" text-anchor="middle" fill="#59617A">browser → HTTPS 443</text>
+<path d="M120 582 V570" stroke="#2B4A9C" marker-end="url(#ab)"/>
+
+<text x="250" y="606" fill="#59617A" font-size="9">Firewall internal mengizinkan masuk ke zona ini hanya: syslog 5514, HTTPS 443</text><text x="250" y="619" fill="#59617A" font-size="9">dari perangkat terdaftar, dan HTTPS 443 dari PC analis.</text>
+</g></svg></div>
+<div class="cap">Gambar 1. Rancangan acuan topologi. Semua zona mengirim log (garis jingga) ke zona SOC; APSOVIA hanya menghubungi keluar untuk email (Blast Gateway, HTTPS 443) dan menyimpan backup terenkripsi (garis hijau).</div>
+
+<h3>Perangkat yang perlu dipantau dan cara mengirim lognya</h3>
+<table><tr><th style="width:24%">Perangkat</th><th style="width:34%">Yang dideteksi APSOVIA</th><th>Cara kirim / format</th></tr>
+<tr><td>Firewall perimeter</td><td>koneksi ditolak, port scan, IPS/exploit, login VPN, DDoS</td><td>syslog ke port 5514 (format FortiGate atau CEF)</td></tr>
+<tr><td>WAF / web server</td><td>SQL injection, XSS, path traversal, RCE</td><td>syslog CEF, atau Wazuh agent di server web</td></tr>
+<tr><td>Domain controller (AD)</td><td>brute force, login sukses setelah gagal, admin baru, log dihapus</td><td>agent (Winlogbeat/NXLog/Wazuh) → HTTPS 443 + token</td></tr>
+<tr><td>Server Windows/Linux penting</td><td>login gagal, malware, perubahan audit</td><td>agent → HTTPS 443 + token</td></tr>
+<tr><td>EDR / antivirus</td><td>malware, ransomware, agent dimatikan</td><td>syslog CEF atau API (konektor belum dibuat)</td></tr>
+<tr><td>Switch, Wi-Fi AP</td><td>ARP spoofing, perubahan konfigurasi</td><td>syslog 5514 (sebagian besar tersimpan sebagai log biasa)</td></tr>
+<tr><td>PC karyawan</td><td>login aneh, malware</td><td>agent hanya di PC penting (direksi, keuangan, admin)</td></tr></table>
+
+<div class="pb"></div>
+<h2>2. Cara kerja aplikasi APSOVIA</h2>
+<div class="fig">
+<svg viewBox="0 0 680 560" width="100%" role="img" aria-label="Cara kerja aplikasi">
+<defs><marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#59617A"/></marker></defs>
+<g font-size="10">
+<!-- clients -->
+<rect x="10" y="8" width="200" height="44" rx="8" fill="#FFF4E2" stroke="#C77A00"/><text x="110" y="26" text-anchor="middle" font-weight="700">Firewall &amp; perangkat jaringan</text><text x="110" y="42" text-anchor="middle" fill="#59617A">syslog UDP/TCP 5514</text>
+<rect x="240" y="8" width="200" height="44" rx="8" fill="#FFF4E2" stroke="#C77A00"/><text x="340" y="26" text-anchor="middle" font-weight="700">Agent di server</text><text x="340" y="42" text-anchor="middle" fill="#59617A">HTTPS POST /api/ingest/ + token</text>
+<rect x="470" y="8" width="200" height="44" rx="8" fill="#EAF0FC" stroke="#2B4A9C"/><text x="570" y="26" text-anchor="middle" font-weight="700">Analis (browser)</text><text x="570" y="42" text-anchor="middle" fill="#59617A">HTTPS · login + MFA</text>
+<!-- nginx -->
+<rect x="240" y="78" width="430" height="40" rx="8" fill="#F2F4FA" stroke="#59617A"/><text x="455" y="95" text-anchor="middle" font-weight="700">nginx: HTTPS, batas laju login, file statis, blokir .env/.git</text><text x="455" y="110" text-anchor="middle" fill="#59617A">meneruskan ke gunicorn di 127.0.0.1</text>
+<path d="M340 52 V76" stroke="#59617A" marker-end="url(#b)"/><path d="M570 52 V76" stroke="#59617A" marker-end="url(#b)"/>
+<!-- processes -->
+<rect x="10" y="140" width="200" height="120" rx="10" fill="#fff" stroke="#C77A00" stroke-width="1.5"/><text x="110" y="158" text-anchor="middle" font-weight="700">Proses: run_syslog</text>
+<text x="110" y="178" text-anchor="middle" fill="#59617A">terima baris syslog</text><text x="110" y="194" text-anchor="middle" fill="#59617A">kenali pengirim dari IP</text><text x="110" y="210" text-anchor="middle" fill="#59617A">kumpulkan per 1 detik</text><text x="110" y="226" text-anchor="middle" fill="#59617A">/ 500 baris</text><text x="110" y="246" text-anchor="middle" fill="#C77A00" font-weight="700">→ pipeline log</text>
+<path d="M110 52 V138" stroke="#59617A" marker-end="url(#b)"/>
+<rect x="240" y="140" width="430" height="120" rx="10" fill="#fff" stroke="#2B4A9C" stroke-width="1.5"/><text x="455" y="158" text-anchor="middle" font-weight="700">Proses: web (gunicorn + Django)</text>
+<rect x="252" y="168" width="130" height="80" rx="6" fill="#EAF0FC" stroke="#2B4A9C"/><text x="317" y="186" text-anchor="middle" font-weight="700">Middleware</text><text x="317" y="202" text-anchor="middle" fill="#59617A">login · MFA · RBAC</text><text x="317" y="217" text-anchor="middle" fill="#59617A">CSP · tolak NUL</text><text x="317" y="232" text-anchor="middle" fill="#59617A">sesi idle 30 mnt</text>
+<rect x="392" y="168" width="130" height="80" rx="6" fill="#EAF0FC" stroke="#2B4A9C"/><text x="457" y="186" text-anchor="middle" font-weight="700">Halaman &amp; aksi</text><text x="457" y="202" text-anchor="middle" fill="#59617A">semua halaman konsol</text><text x="457" y="217" text-anchor="middle" fill="#59617A">API aksi /api/act/</text><text x="457" y="232" text-anchor="middle" fill="#59617A">cek hak per aksi</text>
+<rect x="532" y="168" width="128" height="80" rx="6" fill="#FFF4E2" stroke="#C77A00"/><text x="596" y="186" text-anchor="middle" font-weight="700">API log</text><text x="596" y="202" text-anchor="middle" fill="#59617A">/api/ingest/</text><text x="596" y="217" text-anchor="middle" fill="#59617A">token per sumber</text><text x="596" y="232" text-anchor="middle" fill="#C77A00" font-weight="700">→ pipeline log</text>
+<path d="M455 118 V138" stroke="#59617A" marker-end="url(#b)"/>
+<!-- pipeline -->
+<rect x="10" y="284" width="510" height="38" rx="8" fill="#FFF4E2" stroke="#C77A00"/><text x="265" y="300" text-anchor="middle" font-weight="700">Pipeline log (soc/ingest)</text><text x="265" y="315" text-anchor="middle" fill="#59617A">baca format · jaga waktu · buang duplikat · negara · blocklist · tandai "data asli"</text>
+<path d="M110 260 V282" stroke="#59617A" marker-end="url(#b)"/><path d="M560 260 V303 H522" fill="none" stroke="#59617A" marker-end="url(#b)"/>
+<!-- db -->
+<rect x="170" y="346" width="340" height="62" rx="10" fill="#EAF0FC" stroke="#2B4A9C" stroke-width="1.5"/><text x="340" y="365" text-anchor="middle" font-weight="700" font-size="11">PostgreSQL</text><text x="340" y="381" text-anchor="middle" fill="#59617A">event (8 hari) · alert · incident · tindakan · aset · sumber log</text><text x="340" y="397" text-anchor="middle" fill="#59617A">audit log (dikunci trigger) · pengaturan · cache · antrean email</text>
+<path d="M265 322 V344" stroke="#59617A" marker-end="url(#b)"/><path d="M640 260 V376 H512" fill="none" stroke="#59617A" marker-end="url(#b)"/><text x="634" y="340" fill="#59617A" font-size="9" text-anchor="end">baca/tulis</text>
+<!-- engine -->
+<rect x="10" y="432" width="430" height="120" rx="10" fill="#fff" stroke="#C62828" stroke-width="1.5"/><text x="225" y="450" text-anchor="middle" font-weight="700">Proses: run_engine (satu yang aktif, dijaga kunci database)</text>
+<rect x="22" y="460" width="130" height="82" rx="6" fill="#FDECEC" stroke="#C62828"/><text x="87" y="478" text-anchor="middle" font-weight="700">Setiap 1 detik</text><text x="87" y="494" text-anchor="middle" fill="#59617A">10 aturan deteksi</text><text x="87" y="509" text-anchor="middle" fill="#59617A">alert → incident</text><text x="87" y="524" text-anchor="middle" fill="#59617A">SLA · usulan tindakan</text>
+<rect x="160" y="460" width="130" height="82" rx="6" fill="#FDECEC" stroke="#C62828"/><text x="225" y="478" text-anchor="middle" font-weight="700">Pengaman</text><text x="225" y="494" text-anchor="middle" fill="#59617A">Protected list</text><text x="225" y="509" text-anchor="middle" fill="#59617A">mode observasi</text><text x="225" y="524" text-anchor="middle" fill="#59617A">pemutus arus</text>
+<rect x="298" y="460" width="130" height="82" rx="6" fill="#FDECEC" stroke="#C62828"/><text x="363" y="478" text-anchor="middle" font-weight="700">Setiap 1 menit</text><text x="363" y="494" text-anchor="middle" fill="#59617A">verifikasi · retensi</text><text x="363" y="509" text-anchor="middle" fill="#59617A">cabut blokir habis</text><text x="363" y="524" text-anchor="middle" fill="#59617A">kejar periode mati</text>
+<path d="M260 408 V430" stroke="#59617A" marker-end="url(#b)"/><path d="M225 430 V420 H300 V410" fill="none" stroke="#59617A" marker-end="url(#b)"/>
+<!-- notify -->
+<rect x="460" y="432" width="210" height="56" rx="10" fill="#E7F4EA" stroke="#2E7D32"/><text x="565" y="452" text-anchor="middle" font-weight="700">Thread notifikasi</text><text x="565" y="468" text-anchor="middle" fill="#59617A">email Critical &amp; eskalasi</text><text x="565" y="482" text-anchor="middle" fill="#59617A">(hanya data asli) · coba ulang</text>
+<rect x="460" y="496" width="210" height="56" rx="10" fill="#F2F4FA" stroke="#59617A"/><text x="565" y="516" text-anchor="middle" font-weight="700">Konektor perangkat</text><text x="565" y="532" text-anchor="middle" fill="#59617A">antrean perintah blokir/isolasi</text><text x="565" y="546" text-anchor="middle" fill="#59617A">(wadah siap, konektor belum)</text>
+<path d="M440 460 H458" stroke="#59617A" marker-end="url(#b)"/><path d="M440 524 H458" stroke="#59617A" marker-end="url(#b)"/>
+</g></svg></div>
+<div class="cap">Gambar 2. Tiga proses (penerima syslog, web, engine) berbagi satu database PostgreSQL. Jika satu proses mati, yang lain tetap berjalan; engine mengejar periode yang terlewat saat hidup kembali.</div>
+<ol>
+<li><b>Log masuk</b> lewat penerima syslog (firewall) atau API HTTPS bertoken (agent). Pengirim yang tidak terdaftar ditolak.</li>
+<li><b>Pipeline</b> membaca format, merapikan, membuang duplikat, lalu menyimpan event sebagai <i>data asli</i>.</li>
+<li><b>Engine</b> memeriksa event baru setiap detik dengan 10 aturan (brute force, SQLi, serangan web, scan, DDoS, malware, pembajakan akun, MITM, phishing, penghapusan log), membuat alert, membuka incident untuk High/Critical, dan mengusulkan tindakan.</li>
+<li><b>Tindakan</b> risiko rendah berjalan otomatis setelah jeda 8 detik, kecuali targetnya ada di Protected list; risiko sedang/tinggi menunggu persetujuan SOC Lead. Setelah itu verifikasi memeriksa apakah serangan berhenti.</li>
+<li><b>Email Critical</b> dikirim oleh thread terpisah, hanya untuk incident dari data asli, dengan coba ulang otomatis. Semua langkah tercatat di audit log yang tidak bisa diubah.</li>
+</ol>
+
+<div class="pb"></div>
+<h2>3. Apakah log server dipisahkan dari APSOVIA?</h2>
+<div class="ans"><b>Saat ini: tidak.</b> APSOVIA sendiri yang menerima log (syslog dan HTTPS) dan menyimpannya di database PostgreSQL miliknya selama <b>8 hari</b>, lalu menghapusnya otomatis. Tidak ada server log terpisah.<br><b>Rekomendasi: dipisahkan</b>, dengan alasan di bawah.</div>
+<div class="fig">
+<svg viewBox="0 0 680 250" width="100%" role="img" aria-label="Perbandingan tanpa dan dengan server log">
+<defs><marker id="c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#59617A"/></marker></defs>
+<g font-size="10">
+<text x="10" y="16" font-weight="700" fill="#C62828">A. Sekarang: APSOVIA menerima dan menyimpan sendiri</text>
+<rect x="10" y="26" width="150" height="50" rx="8" fill="#FFF4E2" stroke="#C77A00"/><text x="85" y="47" text-anchor="middle" font-weight="700">Perangkat</text><text x="85" y="63" text-anchor="middle" fill="#59617A">firewall · server · agent</text>
+<path d="M160 51 H218" stroke="#59617A" marker-end="url(#c)"/>
+<rect x="220" y="26" width="220" height="50" rx="8" fill="#EAF0FC" stroke="#2B4A9C"/><text x="330" y="47" text-anchor="middle" font-weight="700">APSOVIA</text><text x="330" y="63" text-anchor="middle" fill="#59617A">terima · deteksi · simpan 8 hari</text>
+<text x="460" y="42" fill="#59617A">• log &gt; 8 hari hilang</text><text x="460" y="56" fill="#59617A">• APSOVIA mati = log tidak tertampung</text><text x="460" y="70" fill="#59617A">• tidak ada arsip untuk audit/forensik</text>
+<line x1="10" y1="96" x2="670" y2="96" stroke="#DDE2EE"/>
+<text x="10" y="118" font-weight="700" fill="#2E7D32">B. Rekomendasi: server log pusat terpisah, APSOVIA menerima salinan</text>
+<rect x="10" y="132" width="150" height="50" rx="8" fill="#FFF4E2" stroke="#C77A00"/><text x="85" y="153" text-anchor="middle" font-weight="700">Perangkat</text><text x="85" y="169" text-anchor="middle" fill="#59617A">firewall · server · agent</text>
+<path d="M160 157 H218" stroke="#59617A" marker-end="url(#c)"/>
+<rect x="220" y="126" width="210" height="62" rx="8" fill="#E7F4EA" stroke="#2E7D32"/><text x="325" y="145" text-anchor="middle" font-weight="700">Server log pusat</text><text x="325" y="161" text-anchor="middle" fill="#59617A">rsyslog / syslog-ng / Wazuh</text><text x="325" y="176" text-anchor="middle" fill="#59617A">arsip mentah 1 tahun, tidak bisa diubah</text>
+<path d="M430 157 H478" stroke="#59617A" marker-end="url(#c)"/><text x="454" y="150" text-anchor="middle" fill="#59617A" font-size="9">salinan</text>
+<rect x="480" y="132" width="190" height="50" rx="8" fill="#EAF0FC" stroke="#2B4A9C"/><text x="575" y="153" text-anchor="middle" font-weight="700">APSOVIA</text><text x="575" y="169" text-anchor="middle" fill="#59617A">deteksi · incident · 8 hari</text>
+<text x="10" y="210" fill="#59617A">Server log pusat meneruskan salinan per perangkat lewat HTTPS dengan token per sumber (mis. Fluent Bit), sehingga APSOVIA tetap</text><text x="10" y="224" fill="#59617A">bisa memantau kesehatan setiap perangkat. Jika diteruskan sebagai satu aliran syslog, semua log terlihat berasal dari satu pengirim saja.</text>
+</g></svg></div>
+<div class="cap">Gambar 3. Tanpa (A) dan dengan (B) server log terpisah.</div>
+<table><tr><th style="width:26%">Alasan memisahkan</th><th>Penjelasan</th></tr>
+<tr><td>Arsip jangka panjang</td><td>APSOVIA hanya menyimpan 8 hari agar tetap cepat (diuji sampai ~5,7 juta event). Audit, forensik, dan regulasi umumnya meminta log disimpan jauh lebih lama, misalnya 1 tahun.</td></tr>
+<tr><td>Bukti yang tidak bisa diubah</td><td>Log mentah di server terpisah dengan akses terbatas tetap utuh walaupun APSOVIA atau akun adminnya disalahgunakan.</td></tr>
+<tr><td>Log tetap tertampung</td><td>Jika APSOVIA sedang di-update atau mati, server log tetap menerima. APSOVIA hanya mengejar 24 jam ke belakang saat hidup kembali.</td></tr>
+<tr><td>Beban dan segmentasi</td><td>Penerimaan log bervolume besar tidak membebani konsol analis. Firewall cukup membuka satu jalur dari server log ke APSOVIA.</td></tr></table>
+<div class="box"><b>Yang perlu disiapkan jika dipisah:</b> satu server log (Linux, rsyslog/syslog-ng, atau Wazuh manager) dengan penyimpanan sesuai retensi, plus <b>Fluent Bit</b> di server log itu untuk meneruskan salinan per perangkat ke <code>/api/ingest/</code> dengan token masing-masing. APSOVIA tidak perlu diubah. Selama server log belum ada, perangkat boleh langsung mengirim ke APSOVIA (pilihan A).</div>
+
+<div class="pb"></div>
+<h2>4. Arsitektur IT dan framework</h2>
+<table><tr><th style="width:20%">Lapisan</th><th style="width:28%">Teknologi (versi teruji)</th><th>Peran</th></tr>
+<tr><td>Bahasa</td><td>Python 3.13</td><td>Seluruh aplikasi, engine, dan penerima log</td></tr>
+<tr><td>Framework web</td><td><b>Django 5.2</b> (rilis LTS)</td><td>Routing, template, ORM, autentikasi, sesi, CSRF, password hashing (PBKDF2), migrasi database</td></tr>
+<tr><td>Tampilan</td><td>Template Django (dirender di server), JavaScript murni (<code>app.js</code>), CSS sendiri; grafik SVG dibuat di server</td><td>Tidak memakai framework frontend (React/Vue). Halaman ringan dan aman terhadap XSS karena data di-escape di server</td></tr>
+<tr><td>Database</td><td>PostgreSQL 18 (dev), driver psycopg 3.3</td><td>Semua data, cache bersama (lockout login), kunci engine tunggal (advisory lock), trigger yang mengunci audit log</td></tr>
+<tr><td>Server aplikasi</td><td>gunicorn 27</td><td>Menjalankan Django di 127.0.0.1, beberapa worker</td></tr>
+<tr><td>Reverse proxy / TLS</td><td>nginx (diuji 1.31)</td><td>HTTPS, redirect HTTP, batas laju login, file statis, blokir file tersembunyi</td></tr>
+<tr><td>Proses latar</td><td>Perintah Django <code>run_engine</code> dan <code>run_syslog</code>, dijalankan oleh systemd</td><td>Deteksi setiap detik, SLA, respons, verifikasi, retensi, notifikasi, dan penerimaan syslog</td></tr>
+<tr><td>Kriptografi</td><td>cryptography 50 (Fernet, AES-256-GCM), segno 1.6 (QR)</td><td>Rahasia MFA terenkripsi, backup terenkripsi, QR untuk aplikasi authenticator; TOTP diimplementasikan sendiri</td></tr>
+<tr><td>Konfigurasi</td><td>python-dotenv 1.2</td><td>Semua rahasia di <code>.env</code> (izin 600), tidak di kode atau git</td></tr>
+<tr><td>Notifikasi</td><td>Blast Gateway (HTTPS API) atau SMTP</td><td>Email Critical, eskalasi, dan update manajemen</td></tr>
+<tr><td>Backup</td><td><code>pg_dump</code> + AES-256-GCM (<code>scripts/backup_db.sh</code>)</td><td>Backup terenkripsi, bisa dijadwalkan (contoh jadwal di <code>scripts/</code>); restore sudah dilatih ke database lain</td></tr>
+<tr><td>Pengujian</td><td>Django test runner (207 test), Playwright + Chrome headless, skrip uji beban/crash</td><td>Fungsi, hak akses, uji penetrasi ringan, smoke test browser semua role</td></tr>
+<tr><td>Sistem operasi</td><td>Linux (mis. Ubuntu 24.04) untuk produksi; macOS untuk pengembangan</td><td>Unit systemd tersedia di <code>deploy/</code></td></tr></table>
+<p>Satu-satunya sumber dari internet yang dimuat tampilan adalah font <i>Outfit</i> dari Google Fonts. Jika jaringan SOC tidak boleh keluar ke internet, font perlu disimpan lokal.</p>
+
+<h3>Port dan jalur yang perlu dibuka</h3>
+<table><tr><th style="width:18%">Port</th><th style="width:34%">Dari → ke</th><th>Keterangan</th></tr>
+<tr><td>443/tcp</td><td>PC analis → APSOVIA</td><td>Konsol web (HTTPS)</td></tr>
+<tr><td>443/tcp</td><td>Agent / server log → APSOVIA</td><td>Kirim log ke <code>/api/ingest/</code> dengan token</td></tr>
+<tr><td>5514/udp+tcp</td><td>Firewall, switch, server log → APSOVIA</td><td>Syslog; hanya dari IP terdaftar</td></tr>
+<tr><td>80/tcp</td><td>PC analis → APSOVIA</td><td>Hanya untuk redirect ke HTTPS</td></tr>
+<tr><td>5432/tcp</td><td>Server aplikasi ↔ server database</td><td>Tidak dibuka ke jaringan lain</td></tr>
+<tr><td>443/tcp keluar</td><td>APSOVIA → Blast Gateway</td><td>Email notifikasi (atau 587 jika SMTP)</td></tr>
+<tr><td>123/udp keluar</td><td>Semua server → NTP</td><td>Sinkron jam, penting untuk urutan log</td></tr>
+<tr><td>22/tcp</td><td>Jaringan admin → server</td><td>SSH dengan kunci saja, tidak dari jaringan lain</td></tr></table>
+
+<h3>Perkiraan kebutuhan server</h3>
+<table><tr><th style="width:24%">Server</th><th style="width:30%">Perkiraan awal</th><th>Dasar perkiraan</th></tr>
+<tr><td>Aplikasi APSOVIA</td><td>4 vCPU, 8 GB RAM, 40 GB SSD</td><td>Uji beban: engine 0,3 detik per putaran pada ~125 ribu event/jam (diukur di laptop 10 core)</td></tr>
+<tr><td>Database PostgreSQL</td><td>4 vCPU, 16 GB RAM, ≥ 100 GB SSD</td><td>Sekitar 2,3 GB per 5 juta event (8 hari pada 625 ribu event/hari), plus ruang untuk backup dan pertumbuhan</td></tr>
+<tr><td>Server log pusat (jika dipisah)</td><td>2 vCPU, 4 GB RAM, penyimpanan sesuai retensi</td><td>Kira-kira 0,5 GB log mentah per 1 juta baris; hitung ulang dari volume log kantor yang sebenarnya</td></tr></table>
+<p>Angka ini perkiraan awal. Ukur ulang dengan <code>scripts/loadtest.py</code> di server staging dan volume log kantor yang sebenarnya.</p>
+
+<div class="meta">Disusun dari kode APSOVIA per 2 Desember 2026 (commit 5c9a1a9) dan hasil uji yang sudah dijalankan. Detail: <code>deploy/README.md</code> (instalasi dan checklist keamanan server), <code>docs/INGEST.md</code> (menyambungkan perangkat), <code>docs/LAPORAN_PERUBAHAN.md</code>.</div>
+</body></html>
