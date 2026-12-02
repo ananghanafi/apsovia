@@ -74,8 +74,7 @@ html.sb-c .brand{flex-direction:column;gap:12px}
 html.sb-c .sb-tg .ic-chev{display:none}
 html.sb-c .sb-tg .ic-burger{display:block}
 @media (min-width:801px){
-  html.sb-c .brand .mk{display:none}
-  html.sb-c .sb-tg{width:46px;height:46px;border-radius:13px;background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.24)}
+  html.sb-c .sb-tg{width:42px;height:42px;border-radius:13px;background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.24)}
   html.sb-c .sb-tg:hover{background:rgba(255,255,255,.2)}
 }
 /* labels stay readable for screen readers, only visually hidden */
