@@ -94,6 +94,24 @@ def mttd_txt(s):
 
 
 # ====================================================================== dashboard
+def _cached(key, ttl, fn):
+    """Shared short-lived cache for numbers computed over the (large) events table. ttl 0 = always fresh."""
+    if not ttl:
+        return fn()
+    from django.core.cache import cache
+    v = cache.get(key)
+    if v is None:
+        v = fn()
+        cache.set(key, v, ttl)
+    return v
+
+
+def _ttl(long=False):
+    """Cache time: DASHBOARD_CACHE_SECONDS for counts, 5 min for filter option lists; 0 (off) in tests."""
+    base = getattr(settings, "DASHBOARD_CACHE_SECONDS", 0)
+    return (300 if long else base) if base else 0
+
+
 def _int_param(request, name, default=0):
     """A whole number from the query string; anything else (text, huge values) falls back to the default."""
     try:
@@ -346,14 +364,17 @@ def events(request):
         e.alert = linked.get(e.code)
     recent = list(SecurityEvent.objects.filter(t__gt=n - timedelta(seconds=300), t__lte=n).values_list("t", flat=True))
     b = [{"v": sum(1 for t in recent if n - timedelta(seconds=(i + 1) * 10) < t <= n - timedelta(seconds=i * 10))} for i in range(29, -1, -1)]
-    srcs = sorted(SecurityEvent.objects.order_by().values_list("src", flat=True).distinct())
-    ccs = sorted(((c, C.CC_NAME.get(c, c)) for c in SecurityEvent.objects.order_by().exclude(cc="").values_list("cc", flat=True).distinct()),
-                 key=lambda x: x[1])
-    total = SecurityEvent.objects.filter(t__lte=n).count()
-    ctx = dict(rows=rows, shown=qs.count(), total=total, srcs=srcs, eq=q, es=src, et=sv, ek=ek, rng=rng, cc=cc, cc_name=C.CC_NAME.get(cc, cc), ccs=ccs, eb=eb, kpi_names=KPI_NAME.items(),
+    srcs, cc_codes = _cached("ev:opts", _ttl(long=True), lambda: (
+        sorted(SecurityEvent.objects.order_by().values_list("src", flat=True).distinct()),
+        list(SecurityEvent.objects.order_by().exclude(cc="").values_list("cc", flat=True).distinct())))
+    ccs = sorted(((c, C.CC_NAME.get(c, c)) for c in cc_codes), key=lambda x: x[1])
+    total, denied = _cached("ev:totals", _ttl(), lambda: (SecurityEvent.objects.filter(t__lte=n).count(),
+                                                          SecurityEvent.objects.filter(blocked=True).count()))
+    filtered = any((src, sv, eb, cc, ek in KPI_Q, rng, q))
+    ctx = dict(rows=rows, shown=qs.count() if filtered else total, total=total, srcs=srcs, eq=q, es=src, et=sv, ek=ek, rng=rng, cc=cc, cc_name=C.CC_NAME.get(cc, cc), ccs=ccs, eb=eb, kpi_names=KPI_NAME.items(),
                chart=CH.line_chart(b, [["v", "Event", "--ac"]], [f"{(i - 29) * 10}s" for i in range(30)], 6),
                e60=SecurityEvent.objects.filter(t__gt=n - timedelta(minutes=1), t__lte=n).count(),
-               linked=len(linked), denied=SecurityEvent.objects.filter(blocked=True).count())
+               linked=len(linked), denied=denied)
     if request.GET.get("partial"):
         return render(request, "soc/components/event_rows.html", ctx)
     return page(request, "events", **ctx)
@@ -737,7 +758,12 @@ def dlp(request):
 # ====================================================================== SIEM
 def correlate():
     n = timezone.now()
-    logs = list(SecurityEvent.objects.filter(t__gte=n - timedelta(hours=4), t__lte=n, blocked=False))
+    # Only the four event types the patterns use, as light tuples (not full objects): a busy hour has 100k+ events.
+    from types import SimpleNamespace as NS
+    logs = [NS(t=t, ev=ev, ip=ip, user=user, port=port, cc=cc) for t, ev, ip, user, port, cc in
+            SecurityEvent.objects.filter(t__gte=n - timedelta(hours=4), t__lte=n, blocked=False,
+                                         ev__in=["login_failed", "login_success", "fw_deny", "ips_alert"])
+            .order_by().values_list("t", "ev", "ip", "user", "port", "cc")]
     o, B = [], {}
     for l in logs:
         if l.ip:
@@ -772,8 +798,8 @@ def siem(request):
     n = timezone.now()
     # Log sources and throughput measured from the events actually received (not configured numbers).
     from django.db.models import Max
-    stats = SecurityEvent.objects.filter(t__lte=n).order_by().values("src").annotate(
-        last=Max("t"), hour=Count("id", filter=Q(t__gte=n - timedelta(hours=1))))
+    stats = _cached("siem:src", _ttl(), lambda: list(SecurityEvent.objects.filter(t__lte=n).order_by().values("src").annotate(
+        last=Max("t"), hour=Count("id", filter=Q(t__gte=n - timedelta(hours=1))))))
     srcs = [{"name": x["src"], "last": x["last"], "connected": x["last"] >= n - timedelta(minutes=15),
              "eps": round(x["hour"] / 3600, 2), "hour": x["hour"]} for x in stats if x["src"]]
     srcs.sort(key=lambda x: (not x["connected"], x["name"]))
@@ -789,8 +815,8 @@ def siem(request):
         qs = qs.filter(sev=lv)
     if lq:
         qs = qs.filter(Q(msg__icontains=lq) | Q(ip__icontains=lq) | Q(user__icontains=lq))
-    total = SecurityEvent.objects.filter(t__lte=n).count()
-    ctx = dict(rows=qs[:25], shown=qs.count(), total=total, lq=lq, ls=ls, lv=lv)
+    total = _cached("ev:total", _ttl(), lambda: SecurityEvent.objects.filter(t__lte=n).count())
+    ctx = dict(rows=qs[:25], shown=qs.count() if (ls or lv or lq) else total, total=total, lq=lq, ls=ls, lv=lv)
     if request.GET.get("partial"):
         return render(request, "soc/components/log_rows.html", ctx)
     # EPS throughput: events per 10 s scaled to the connected sources' nominal EPS
