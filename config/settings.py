@@ -40,7 +40,9 @@ if not SECRET_KEY or SECRET_KEY in ('change-me', _DEV_SECRET_KEY) or len(SECRET_
             '(for local development only, set DJANGO_DEBUG=1 in .env).')
     SECRET_KEY = SECRET_KEY if len(SECRET_KEY) >= 32 else _DEV_SECRET_KEY
 
-ALLOWED_HOSTS = os.environ.get('DJANGO_ALLOWED_HOSTS', 'localhost,127.0.0.1').split(',')
+ALLOWED_HOSTS = [h.strip() for h in os.environ.get('DJANGO_ALLOWED_HOSTS', 'localhost,127.0.0.1').split(',') if h.strip()]
+if not (DEBUG or TESTING) and ('*' in ALLOWED_HOSTS or not ALLOWED_HOSTS):
+    raise ImproperlyConfigured('DJANGO_ALLOWED_HOSTS must list the console\'s host name(s); "*" is not allowed in production.')
 
 
 # Application definition
@@ -100,6 +102,8 @@ DATABASES = {
         'HOST': os.environ.get('POSTGRES_HOST', 'localhost'),
         'PORT': os.environ.get('POSTGRES_PORT', '5432'),
         'CONN_MAX_AGE': 60,
+        # Set POSTGRES_SSLMODE=verify-full (or require) when the database runs on another server.
+        'OPTIONS': {'sslmode': os.environ['POSTGRES_SSLMODE']} if os.environ.get('POSTGRES_SSLMODE') else {},
     }
 }
 
@@ -199,6 +203,12 @@ if not (DEBUG or TESTING):
     CSRF_COOKIE_SECURE = True
     SECURE_SSL_REDIRECT = os.getenv('DJANGO_SSL_REDIRECT', '1') == '1'
     SECURE_HSTS_SECONDS = int(os.getenv('DJANGO_HSTS_SECONDS', '31536000'))  # 1 year; 0 turns HSTS off
+    # Off by default: turn on only when EVERY subdomain of the organisation's domain is HTTPS-only,
+    # otherwise browsers would refuse those other sites. Preload also needs submission at hstspreload.org.
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = os.getenv('DJANGO_HSTS_INCLUDE_SUBDOMAINS', '0') == '1'
+    SECURE_HSTS_PRELOAD = os.getenv('DJANGO_HSTS_PRELOAD', '0') == '1'
+    SESSION_COOKIE_SAMESITE = 'Lax'
+    CSRF_COOKIE_SAMESITE = 'Lax'
     # Only when a trusted reverse proxy terminates TLS and sets X-Forwarded-Proto itself.
     if os.getenv('DJANGO_BEHIND_PROXY', '0') == '1':
         SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')

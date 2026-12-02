@@ -1,0 +1,24 @@
+# systemd unit for the detection engine. Exactly one active engine works at a time (database lock), so a
+# second copy on another server is a safe standby. sudo systemctl enable --now apsovia-engine
+[Unit]
+Description=APSOVIA detection engine
+After=network.target postgresql.service
+
+[Service]
+User=apsovia
+Group=apsovia
+WorkingDirectory=/opt/apsovia
+ExecStart=/opt/apsovia/.venv/bin/python manage.py run_engine
+Restart=always
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=30
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/apsovia /var/backups/apsovia
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
