@@ -63,7 +63,7 @@ class SecurityEvent(models.Model):
     sev = models.CharField(max_length=8)  # info / low / med / high
     ip = models.CharField(max_length=64, blank=True, db_index=True)
     user = models.CharField(max_length=64, blank=True)
-    host = models.CharField(max_length=64, blank=True)
+    host = models.CharField(max_length=64, blank=True, db_index=True)
     cc = models.CharField(max_length=4, default="ID")
     port = models.IntegerField(default=0)
     n = models.IntegerField(default=1)
@@ -553,6 +553,32 @@ class IngestSource(models.Model):
     failed = models.BigIntegerField(default=0)      # could not be read at all
     duplicates = models.BigIntegerField(default=0)  # exact re-sends dropped
     last_error = models.CharField(max_length=300, blank=True)
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name
+
+
+class Asset(models.Model):
+    """Device inventory: what the organisation owns and how much it matters. Its name is the host name that logs
+    and incidents use; its IPs link firewall/network logs to it. Protected assets go on the protected list."""
+    KINDS = [("server", "Server"), ("database", "Database server"), ("workstation", "Workstation / PC"), ("laptop", "Laptop"),
+             ("firewall", "Firewall"), ("network", "Switch / router / Wi-Fi"), ("security", "Security device (WAF, IPS, EDR)"),
+             ("cloud", "Cloud service / VM"), ("iot", "Printer / CCTV / IoT"), ("other", "Other")]
+    CRIT = [("critical", "Critical"), ("high", "High"), ("medium", "Medium"), ("low", "Low")]
+    name = models.CharField(max_length=64, unique=True)
+    ips = models.JSONField(default=list, blank=True)
+    kind = models.CharField(max_length=16, choices=KINDS, default="server")
+    os = models.CharField(max_length=64, blank=True)
+    owner = models.CharField(max_length=64, blank=True)
+    location = models.CharField(max_length=64, blank=True)
+    criticality = models.CharField(max_length=10, choices=CRIT, default="medium")
+    protected = models.BooleanField(default=False)
+    notes = models.CharField(max_length=300, blank=True)
+    created = models.DateTimeField(default=timezone.now)
+    updated = models.DateTimeField(auto_now=True)
 
     class Meta:
         ordering = ["name"]

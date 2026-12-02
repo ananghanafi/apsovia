@@ -8,7 +8,7 @@ from soc.services import engine as E
 from soc.views import _delta, ioc_lookup
 
 PAGES = ["/", "/flow/", "/events/", "/engine/", "/alerts/", "/cases/", "/resp/", "/verify/", "/threat/", "/iam/", "/fw/",
-         "/dlp/", "/siem/", "/vuln/", "/intel/", "/risk/", "/mitre/", "/std/0/", "/ir/", "/audit/", "/audit/notifications/"]
+         "/dlp/", "/siem/", "/vuln/", "/intel/", "/risk/", "/mitre/", "/std/0/", "/ir/", "/audit/", "/audit/notifications/", "/sources/", "/assets/"]
 
 
 @override_settings(DEMO_MODE=False)

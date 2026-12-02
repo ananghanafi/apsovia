@@ -32,7 +32,7 @@ PAGES = {  # url name -> path
     "dashboard": "/", "flow": "/flow/", "events": "/events/", "engine": "/engine/", "alerts": "/alerts/",
     "cases": "/cases/", "resp": "/resp/", "verify": "/verify/", "threat": "/threat/", "iam": "/iam/", "fw": "/fw/",
     "dlp": "/dlp/", "siem": "/siem/", "vuln": "/vuln/", "intel": "/intel/", "risk": "/risk/", "mitre": "/mitre/",
-    "std": "/std/0/", "ir": "/ir/", "audit": "/audit/",
+    "std": "/std/0/", "ir": "/ir/", "audit": "/audit/", "sources": "/sources/", "assets": "/assets/",
 }
 ROLES = ["Admin", "Analyst", "Engineer", "Viewer", "Vendor"]
 

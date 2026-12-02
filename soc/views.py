@@ -9,7 +9,7 @@ from django.conf import settings
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Count, Q, Sum
-from django.http import Http404, JsonResponse
+from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -512,7 +512,10 @@ def _inc_detail(i):
     cl = i.stage == 5
     hosts = {h.name: h for h in Host.objects.all()}
     bl = set(BlockedIP.objects.values_list("ip", flat=True))
-    assets = [{"k": k, "name": a, "iso": hosts.get(a) and hosts[a].isolated} for k, a in enumerate(i.assets)]
+    from soc.models import Asset
+    inv = {x.name.lower(): x for x in Asset.objects.filter(name__in=i.assets)} if i.assets else {}
+    assets = [{"k": k, "name": a, "iso": hosts.get(a) and hosts[a].isolated, "inv": inv.get((a or "").lower())}
+              for k, a in enumerate(i.assets)]
     iocs = [{"k": k, "t": o["t"], "v": o["v"], "ip": o["t"] == "IP", "bl": o["t"] == "IP" and o["v"] in bl} for k, o in enumerate(i.iocs)]
     phases = []
     for p, s in enumerate(C.IST[:5]):
@@ -1895,6 +1898,195 @@ def a_sim_toggle(r, d):
     E.aud(f"Demo traffic simulator {'started' if on else 'stopped'}", target="simulator")
     return {"flash": f"Simulator {'on: simulated traffic starts within a second' if on else 'off: no new simulated traffic'}",
             "norefresh": True, "sim_on": on}
+
+
+# ====================================================================== asset inventory
+def assets(request):
+    from django.core.paginator import Paginator
+    from django.db.models import Max
+
+    from soc.models import Asset
+    n = timezone.now()
+    q, fk, fc = request.GET.get("q", "").strip(), request.GET.get("fk", ""), request.GET.get("fc", "")
+    qs = Asset.objects.all()
+    if q:
+        qs = qs.filter(Q(name__icontains=q) | Q(owner__icontains=q) | Q(location__icontains=q) | Q(os__icontains=q)
+                       | Q(notes__icontains=q) | Q(ips__icontains=q))
+    if fk in dict(Asset.KINDS):
+        qs = qs.filter(kind=fk)
+    if fc in dict(Asset.CRIT):
+        qs = qs.filter(criticality=fc)
+    pg = Paginator(qs, 50).get_page(request.GET.get("page"))
+    items = list(pg)
+    names = [a.name for a in items]
+    ips = [i for a in items for i in a.ips]
+    seen = dict(SecurityEvent.objects.filter(host__in=names).order_by().values_list("host").annotate(m=Max("t")))
+    for col in ("ip", "dst_ip"):
+        for ip, t in SecurityEvent.objects.filter(**{col + "__in": ips}).order_by().values_list(col).annotate(m=Max("t")):
+            seen[ip] = max(seen.get(ip, t), t)
+    iso = set(Host.objects.filter(isolated=True).values_list("name", flat=True))
+    for a in items:
+        ts = [seen[k] for k in [a.name] + a.ips if k in seen]
+        a.last = max(ts) if ts else None
+        a.silent = not a.last or a.last < n - timedelta(hours=24)
+        a.iso = a.name in iso
+    allq = Asset.objects.all()
+    ea = Asset.objects.filter(pk=_int_param(request, "e")).first() if request.GET.get("e") else None
+    return page(request, "assets", items=items, page_obj=pg, q=q, fk=fk, fc=fc, kinds=Asset.KINDS, crits=Asset.CRIT, ea=ea,
+                total=allq.count(), crit_n=allq.filter(criticality="critical").count(), prot_n=allq.filter(protected=True).count(),
+                iso_n=len(iso & set(allq.values_list("name", flat=True))),
+                imp=request.session.pop("asset_import", None), can_edit=not rbac.can_action(request.user, "asset_save"))
+
+
+def assets_import(request):
+    from soc import assets as AS
+    if request.method != "POST":
+        return redirect("assets")
+    why = rbac.can_action(request.user, "asset_save")
+    if why:
+        return HttpResponse(why, status=403)
+    f = request.FILES.get("f")
+    if not f:
+        request.session["asset_import"] = {"err": "Choose a CSV file first."}
+    elif f.size > 2_000_000:
+        request.session["asset_import"] = {"err": "The file is larger than 2 MB: split it into smaller files."}
+    else:
+        c, u, problems = AS.import_csv(f.read())
+        request.session["asset_import"] = {"c": c, "u": u, "p": problems[:50], "more": max(0, len(problems) - 50), "file": f.name[:80]}
+        E.aud(f"Asset import from {f.name[:80]}: {c} added, {u} updated, {len(problems)} row(s) rejected", target="assets")
+    return redirect("assets")
+
+
+def assets_csv(request):
+    from soc import assets as AS
+    from soc.models import Asset
+    if request.GET.get("template"):
+        import csv
+        import io
+        buf = io.StringIO()
+        csv.writer(buf).writerows(AS.TEMPLATE_ROWS)
+        body, name = buf.getvalue(), "apsovia-assets-template.csv"
+    else:
+        body, name = AS.export_csv(Asset.objects.all()), f"apsovia-assets-{timezone.localtime():%Y%m%d}.csv"
+        E.aud("Asset inventory exported", target="assets")
+    r = HttpResponse("﻿" + body, content_type="text/csv; charset=utf-8")
+    r["Content-Disposition"] = f'attachment; filename="{name}"'
+    return r
+
+
+def a_asset_save(r, d):
+    from soc import assets as AS
+    fields, errors = AS.clean({k: d.get(k, "") for k in ("name", "ips", "kind", "os", "owner", "location", "criticality", "notes")}
+                              | {"protected": d.get("protected") in ("1", "true", "on", True)})
+    if errors:
+        raise Msg("; ".join(errors[:3]))
+    aid = _int_param_value(d.get("id"))
+    from soc.models import Asset
+    if Asset.objects.filter(name__iexact=fields["name"]).exclude(pk=aid or 0).exists() and aid:
+        raise Msg(f"Another asset is already called {fields['name']}")
+    a, created = AS.save(fields, aid)
+    E.aud(f"Asset {'added' if created else 'updated'}: {a.name} ({a.get_kind_display()}, {a.get_criticality_display()}"
+          + (", protected" if a.protected else "") + (f", {', '.join(a.ips)}" if a.ips else "") + ")", target=a.name)
+    return {"flash": f"{a.name} {'added' if created else 'saved'}", "redirect": reverse("assets")}
+
+
+def a_asset_del(r, d):
+    from soc import assets as AS
+    from soc.models import Asset
+    a = Asset.objects.get(pk=int(d["a"]))
+    AS.delete(a)
+    E.aud(f"Asset deleted: {a.name}", target=a.name)
+    return f"{a.name} deleted"
+
+
+def a_asset_prot(r, d):
+    from soc import assets as AS
+    from soc.models import Asset
+    a = Asset.objects.get(pk=int(d["a"]))
+    fields = {k: getattr(a, k) for k in ("name", "ips", "kind", "os", "owner", "location", "criticality", "notes")}
+    fields["protected"] = not a.protected
+    AS.save(fields, a.pk)
+    E.aud(f"Asset {a.name} {'added to' if fields['protected'] else 'removed from'} the protected list", target=a.name)
+    return f"{a.name}: " + ("protected (never blocked, isolated or disabled)" if fields["protected"] else "no longer protected")
+
+
+def _int_param_value(v):
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+# ====================================================================== log sources
+def sources(request):
+    from soc.models import IngestSource
+    n = timezone.now()
+    items = list(IngestSource.objects.all())
+    for s_ in items:
+        s_.live = bool(s_.enabled and s_.last_seen and s_.last_seen >= n - timedelta(minutes=15))
+        s_.rate = round((s_.parsed + s_.unmapped) / s_.received * 100) if s_.received else None
+    host = request.get_host().split(":")[0]
+    return page(request, "sources", items=items, parsers=IngestSource.PARSERS, new_tok=request.session.pop("new_src_token", None),
+                ingest_url=request.build_absolute_uri(reverse("ingest")), syslog_host=host,
+                can_edit=not rbac.can_action(request.user, "src_add"))
+
+
+def _src(d):
+    from soc.models import IngestSource
+    return IngestSource.objects.get(pk=int(d["a"]))
+
+
+def a_src_add(r, d):
+    import ipaddress as ipa
+
+    from soc.ingest import new_token, token_hash
+    from soc.models import IngestSource
+    name, parser = (d.get("sname") or "").strip(), d.get("sparser") or "auto"
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{1,63}", name):
+        raise Msg("Name: 2-64 letters, digits, dot, dash or underscore, e.g. fw-hq")
+    if IngestSource.objects.filter(name__iexact=name).exists():
+        raise Msg(f"{name} already exists")
+    if parser not in dict(IngestSource.PARSERS):
+        raise Msg("Unknown log format")
+    ips = []
+    for part in re.split(r"[,\s;]+", d.get("sips") or ""):
+        if part:
+            try:
+                ips.append(str(ipa.ip_address(part)))
+            except ValueError:
+                raise Msg(f"'{part[:40]}' is not an IP address")
+    t = new_token()
+    s_ = IngestSource.objects.create(name=name, parser=parser, allowed_ips=ips, token_hash=token_hash(t), token_hint=t[-6:])
+    r.session["new_src_token"] = {"name": s_.name, "token": t}
+    E.aud(f"Log source {name} added ({s_.get_parser_display()}; senders {', '.join(ips) or 'token only'})", target=name)
+    return {"flash": f"{name} added: copy its token now", "redirect": reverse("sources")}
+
+
+def a_src_toggle(r, d):
+    s_ = _src(d)
+    s_.enabled = not s_.enabled
+    s_.save(update_fields=["enabled"])
+    E.aud(f"Log source {s_.name} {'enabled' if s_.enabled else 'disabled'}", target=s_.name)
+    return f"{s_.name} {'enabled' if s_.enabled else 'disabled: its logs are refused'}"
+
+
+def a_src_token(r, d):
+    from soc.ingest import new_token, token_hash
+    s_ = _src(d)
+    t = new_token()
+    s_.token_hash, s_.token_hint = token_hash(t), t[-6:]
+    s_.save(update_fields=["token_hash", "token_hint"])
+    r.session["new_src_token"] = {"name": s_.name, "token": t}
+    E.aud(f"Log source {s_.name}: new token issued (…{s_.token_hint}); the previous one no longer works", target=s_.name)
+    return {"flash": "New token issued: copy it now", "redirect": reverse("sources")}
+
+
+def a_src_del(r, d):
+    s_ = _src(d)
+    name = s_.name
+    s_.delete()
+    E.aud(f"Log source {name} deleted (its events are kept)", target=name)
+    return f"{name} deleted; its events are kept"
 
 
 ACTIONS = {k[2:]: v for k, v in globals().items() if k.startswith("a_") and callable(v)}
