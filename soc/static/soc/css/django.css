@@ -69,7 +69,15 @@ aside{transition:width .2s ease,padding .2s ease}
 .sb-tg svg{transition:transform .2s ease}
 html.sb-c aside{width:76px;padding:22px 10px}
 html.sb-c .brand{flex-direction:column;gap:12px}
-html.sb-c .sb-tg svg{transform:rotate(180deg)}
+/* expanded: double chevron «  ·  collapsed: hamburger (three lines) */
+.sb-tg .ic-burger{display:none}
+html.sb-c .sb-tg .ic-chev{display:none}
+html.sb-c .sb-tg .ic-burger{display:block}
+@media (min-width:801px){
+  html.sb-c .brand .mk{display:none}
+  html.sb-c .sb-tg{width:46px;height:46px;border-radius:13px;background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.24)}
+  html.sb-c .sb-tg:hover{background:rgba(255,255,255,.2)}
+}
 /* labels stay readable for screen readers, only visually hidden */
 html.sb-c .sb-txt,html.sb-c nav .lbl,html.sb-c .sf .lbl,html.sb-c .chev{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 html.sb-c nav button{justify-content:center;padding:11px 0;position:relative}
@@ -90,7 +98,7 @@ html.sb-c .sb-tg:hover::after,html.sb-c .sb-tg:focus-visible::after{content:"Exp
   html.sb-c .sb-txt{position:static;width:auto;height:auto;clip:auto;overflow:visible}
   html.sb-c #nav,html.sb-c .sf{display:none}
   html.sb-c nav button[data-tip]::after,html.sb-c .sb-tg::after{display:none}
-  .sb-tg svg{transform:rotate(90deg)}html.sb-c .sb-tg svg{transform:rotate(-90deg)}
+  .sb-tg .ic-chev{transform:rotate(90deg)}
 }
 @media (prefers-reduced-motion:reduce){aside,.sb-tg svg{transition:none}}
 /* password show/hide (eye icon) on console pages */
