@@ -1,0 +1,23 @@
+# systemd unit for the syslog receiver (docs/INGEST.md). sudo systemctl enable --now apsovia-syslog
+[Unit]
+Description=APSOVIA syslog receiver (logs from firewalls and network devices)
+After=network.target postgresql.service
+
+[Service]
+User=apsovia
+Group=apsovia
+WorkingDirectory=/opt/apsovia
+ExecStart=/opt/apsovia/.venv/bin/python manage.py run_syslog --port 5514
+Restart=always
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=30
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/apsovia
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

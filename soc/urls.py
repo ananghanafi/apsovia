@@ -1,3 +1,4 @@
+from soc.ingest import views as ingest_views
 from django.urls import path
 
 from soc import account, auth, views as v
@@ -33,5 +34,6 @@ urlpatterns = [
     path("audit/notifications/", v.notifications_log, name="notifications_log"),
     path("api/act/", v.act, name="act"),
     path("api/tick/", v.tick, name="tick"),
+    path("api/ingest/", ingest_views.receive, name="ingest"),
     path("partials/notifications/", v.notifications, name="notifications"),
 ]

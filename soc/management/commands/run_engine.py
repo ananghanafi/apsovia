@@ -161,6 +161,8 @@ class Command(BaseCommand):
 
     def handle(self, once=False, interval=1.0, **o):
         if once:
+            with acting("system:engine"):
+                E.ensure_rules()  # a fresh database has no rule rows yet: without this, --once detects nothing
             step()
             heartbeat("once")
             return

@@ -780,7 +780,7 @@ def correlate():
             o.append({"r": "Port scan followed by exploitation", "e": f"{ip} ({len(P)} ports)", "n": len(P) + len(ex), "sv": "High", "tc": "T1046 → T1190", "t": ex[0].t})
     BU = {}
     for l in logs:
-        if l.ev == "login_success" and l.user:
+        if l.ev == "login_success" and l.user and l.cc not in ("", "XX"):  # unknown country is not evidence of travel
             BU.setdefault(l.user, []).append(l)
     for u, a in BU.items():
         a.sort(key=lambda x: x.t)
@@ -805,7 +805,13 @@ def siem(request):
     srcs.sort(key=lambda x: (not x["connected"], x["name"]))
     up = [s for s in srcs if s["connected"]]
     eps = round(SecurityEvent.objects.filter(t__gt=n - timedelta(seconds=60), t__lte=n).count() / 60, 2)
-    pr = None  # parse statistics need the ingest pipeline
+    from soc.models import IngestSource
+    ingest_src = list(IngestSource.objects.all())
+    for s_ in ingest_src:
+        s_.live = bool(s_.enabled and s_.last_seen and s_.last_seen >= n - timedelta(minutes=15))
+        s_.rate = round((s_.parsed + s_.unmapped) / s_.received * 100) if s_.received else None
+    rec = sum(s_.received for s_ in ingest_src)
+    pr = round(sum(s_.parsed + s_.unmapped for s_ in ingest_src) / rec * 100) if rec else None  # share of lines read
     co = correlate()
     lq, ls, lv = request.GET.get("lq", ""), request.GET.get("ls", ""), request.GET.get("lv", "")
     qs = SecurityEvent.objects.filter(t__lte=n)
@@ -823,7 +829,7 @@ def siem(request):
     recent = list(SecurityEvent.objects.filter(t__gt=n - timedelta(seconds=300), t__lte=n).values_list("t", flat=True))
     EPSS = [{"v": round(sum(1 for t in recent if n - timedelta(seconds=(i + 1) * 10) < t <= n - timedelta(seconds=i * 10)) / 10, 1)}
             for i in range(29, -1, -1)]
-    return page(request, "siem", srcs=srcs, up=len(up), eps=eps, pr=pr, co=co,
+    return page(request, "siem", srcs=srcs, up=len(up), eps=eps, pr=pr, co=co, ingest_src=ingest_src,
                 chart=CH.line_chart(EPSS, [["v", "EPS", "--ac"]], [f"{(i - 29) * 10}s" for i in range(30)], 6),
                 src_opts=[s["name"] for s in sorted(srcs, key=lambda x: x["name"])], **ctx)
 

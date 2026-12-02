@@ -73,6 +73,9 @@ class SecurityEvent(models.Model):
     msg = models.TextField()
     dst_ip = models.CharField(max_length=64, blank=True)  # destination IP when the log source provides it
     origin = models.CharField(max_length=10, choices=ORIGINS, default="simulated", db_index=True)
+    # Ingested logs only: which source sent it and a fingerprint of the raw line (drops exact re-sends).
+    source = models.ForeignKey("IngestSource", null=True, blank=True, on_delete=models.SET_NULL, related_name="events")
+    ext_hash = models.CharField(max_length=64, null=True, blank=True, unique=True)
 
     class Meta:
         ordering = ["-t", "-id"]
@@ -529,3 +532,30 @@ class DeviceCommand(models.Model):
 
     class Meta:
         ordering = ["-created", "-id"]
+
+
+class IngestSource(models.Model):
+    """A device or agent allowed to send logs (soc/ingest). HTTP senders prove themselves with a token
+    (only its hash is stored); syslog senders by their IP address."""
+    PARSERS = [("auto", "Detect automatically"), ("fortigate", "FortiGate (key=value)"), ("cef", "CEF (Palo Alto, Check Point, Imperva, ...)"),
+               ("windows", "Windows Security events (JSON)"), ("wazuh", "Wazuh alerts (JSON)"), ("json", "APSOVIA JSON")]
+    name = models.CharField(max_length=64, unique=True)
+    parser = models.CharField(max_length=16, choices=PARSERS, default="auto")
+    token_hash = models.CharField(max_length=64, blank=True)
+    token_hint = models.CharField(max_length=8, blank=True)          # last characters, to recognise a token
+    allowed_ips = models.JSONField(default=list, blank=True)          # syslog senders / optional HTTP restriction
+    enabled = models.BooleanField(default=True)
+    created = models.DateTimeField(default=timezone.now)
+    last_seen = models.DateTimeField(null=True, blank=True)
+    received = models.BigIntegerField(default=0)    # lines/records received
+    parsed = models.BigIntegerField(default=0)      # turned into a known security event
+    unmapped = models.BigIntegerField(default=0)    # read, but not a type the rules use (stored as a plain log)
+    failed = models.BigIntegerField(default=0)      # could not be read at all
+    duplicates = models.BigIntegerField(default=0)  # exact re-sends dropped
+    last_error = models.CharField(max_length=300, blank=True)
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name

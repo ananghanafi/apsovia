@@ -22,7 +22,7 @@ from soc.models import LoginSession, Profile, Setting
 MAX_ATTEMPTS = getattr(settings, "LOGIN_MAX_ATTEMPTS", 5)
 LOCK_MINUTES = getattr(settings, "LOGIN_LOCK_MINUTES", 15)
 MFA_PENDING_SECONDS = 300
-PUBLIC = ("/login/", "/static/")
+PUBLIC = ("/login/", "/static/", "/api/ingest/")  # /api/ingest/ authenticates with its own per-source token
 # Paths a signed-in user may still open while MFA enrolment is required.
 MFA_SETUP_OK = ("/account/", "/logout/", "/static/", "/api/tick/")
 

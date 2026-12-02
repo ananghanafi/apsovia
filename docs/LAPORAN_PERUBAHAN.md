@@ -468,3 +468,53 @@ Pemeriksaan kode tambahan: semua HTML yang disusun di Python (`charts.py`, templ
   - gunicorn hanya mendengar di loopback.
   - Engine berjalan dalam mode produksi.
 - **Penyesuaian dari pengujian:** batas login semula 10 per menit dengan kode 503. Itu terlalu ketat untuk kantor yang memakai satu IP publik bersama, dan 503 menyesatkan karena terlihat seperti server rusak. Sekarang 30 per menit, cadangan 20, kode 429.
+
+## 23. Jalur penerima log asli (B7, `soc/ingest/`, panduan di `docs/INGEST.md`)
+
+Akses ke perangkat kantor belum tersedia. Karena itu jalurnya dibangun dan diuji memakai sampel log yang ditulis mengikuti dokumentasi resmi tiap vendor. Sampel ada di `docs/samples/`, memakai IP blok dokumentasi dan nama pengguna fiktif.
+
+**Pintu masuk**
+- **HTTP** `POST /api/ingest/`, untuk agent seperti Fluent Bit, NXLog, Wazuh, atau skrip.
+  - Autentikasi dengan token per sumber; yang disimpan hanya hash-nya.
+  - Pembatasan IP opsional.
+  - Batas 1 MB dan 5.000 record per kiriman.
+  - Menerima JSON tunggal, array JSON, NDJSON, atau teks per baris.
+- **Syslog** UDP/TCP 5514 (`manage.py run_syslog`). Pengirim dikenali dari IP-nya, dan pengirim yang tidak terdaftar ditolak.
+- **File** (`manage.py ingest_file`).
+- **Pengelolaan sumber:** `manage.py ingest_source add/list/token/enable/disable/delete`, semuanya tercatat di audit log.
+
+**Format yang dipahami:** FortiGate (key=value), CEF (Palo Alto, Check Point, Imperva, dan lainnya), Windows Security Event (Winlogbeat, NXLog, Wazuh), alert Wazuh, dan JSON APSOVIA. Ada juga deteksi format otomatis.
+
+**Pipeline**
+- Setiap log diubah menjadi event yang dipahami mesin deteksi dan diberi tanda `ingested` beserta sumbernya.
+- Log yang terbaca tetapi tidak dipakai aturan disimpan sebagai log biasa. Baris yang gagal dibaca dihitung, beserta kesalahan terakhirnya.
+- Duplikat persis (agent yang mengirim ulang) dibuang memakai sidik jari.
+- Waktu perangkat yang meleset lebih dari 24 jam atau lebih dari 5 menit ke depan diganti waktu terima; waktu aslinya disimpan.
+- IP di blocklist ditandai.
+- Negara diambil dari log jika ada; jaringan internal dikenali eksplisit (RFC 1918, CGNAT); selain itu "XX" (tidak diketahui).
+
+**Halaman SIEM:** kartu baru *Ingest Sources* menampilkan per sumber status (Receiving/Silent), log terakhir, jumlah diterima, persentase terbaca, event keamanan, gagal, duplikat, dan kesalahan terakhir. **Parse rate** kini terukur sungguhan.
+
+**Temuan dan perbaikan selama pembangunan**
+1. Negara "tidak diketahui" (XX) tidak dihitung sebagai *impossible travel*. Tanpa ini, setiap karyawan yang login di kantor lalu lewat VPN akan memicu alert palsu.
+2. Pesan event dari log asli memakai teks vendor sendiri. Sebelumnya setiap deny firewall tertulis "from blocklisted IPs", dan malware dari Palo Alto tertulis "Endpoint Agent". Tanda blocklist hanya muncul jika IP-nya memang ada di blocklist APSOVIA.
+3. Alert dari bukti asli tidak lagi diberi IP karangan dari nama host (kebiasaan simulator), sehingga tombol Block IP tidak menyasar IP yang tidak ada.
+4. `run_engine --once` di database baru tidak mendeteksi apa pun karena 10 aturan belum dibuat. Sekarang aturan dipastikan ada di mode ini juga.
+5. Python menganggap blok IP dokumentasi sebagai "private". Pengenalan jaringan internal kini memakai daftar eksplisit.
+
+**Pengujian**
+- `soc/tests_ingest.py` (28 test):
+  - setiap parser terhadap setiap sampel dan deteksi otomatis;
+  - endpoint: tanpa token, token salah, sumber nonaktif, sesi login bukan pengganti token, token tidak membuka API lain, pembatasan IP, batas ukuran;
+  - format teks, NDJSON, dan array;
+  - penghitung gagal dan duplikat, penjaga waktu, blocklist, XSS dari isi log;
+  - penerima syslog lewat UDP sungguhan, dengan pengirim tak terdaftar ditolak;
+  - end-to-end sampai alert, incident, dan email Critical masuk antrean;
+  - log biasa tidak memicu alert; login kantor lalu VPN bukan impossible travel; tanpa IP karangan.
+- **Uji langsung lewat jaringan** di database uji terpisah, dengan penerima email dikosongkan:
+  - 35 log masuk lewat syslog UDP dan HTTP;
+  - 11 alert dan 4 incident terbentuk, termasuk brute force Critical dari Windows dan dari VPN FortiGate;
+  - email Critical masuk antrean dan tidak terkirim karena daftar penerima kosong.
+- Database uji dihapus setelahnya.
+
+**Belum bisa diuji:** log dari perangkat kantor sungguhan. Langkah ujinya ada di `docs/INGEST.md` bagian 3. Field log asli bisa berbeda menurut firmware dan pengaturan perangkat.

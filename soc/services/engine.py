@@ -121,7 +121,8 @@ def _ev_msg(e):
         "login_success": lambda: f"Login succeeded: {e.user} from {e.ip} ({e.cc})",
         "waf_sqli": lambda: "WAF: payload SQLi" + (f" ({fl['tool']})" if fl.get("tool") else "") + f" from {e.ip}" + (" — response contains a database error" if fl.get("leak") else " blocked"),
         "waf_web": lambda: "WAF: " + {"xss": "XSS", "trav": "path traversal", "rce": "payload RCE", "shell": "webshell / reverse connection"}.get(k, k) + f" from {e.ip}",
-        "fw_deny": lambda: f"Connections from blocklisted IPs denied: {e.ip}" if e.blocked else f"Connections denied {e.ip} → port {e.port}",
+        "fw_deny": lambda: f"Connections from blocklisted IPs denied: {e.ip}" if fl.get("blocklisted") or (e.blocked and e.origin != "ingested" and not e.port)
+        else f"Connections denied {e.ip} → port {e.port}",
         "port_scan": lambda: f"Port scan from {e.ip}: {e.n} different ports",
         "ips_alert": lambda: f"IPS: exploit attempt from {e.ip}",
         "traffic_spike": lambda: f"Traffic surge {e.x}× baseline toward {e.host} ({e.n} Source IP)",
@@ -159,7 +160,7 @@ EVD = {"login_failed": ("AD", "low"), "login_success": ("AD", "info"), "waf_sqli
        "link_click": ("Proxy", "med"), "attach_open": ("Endpoint", "high"), "cred_submit": ("Proxy", "high"),
        "av_disabled": ("Endpoint", "med"), "log_cleared": ("Wazuh", "high"), "audit_off": ("Wazuh", "high"),
        "log_gap": ("Wazuh", "low"), "waf_block": ("WAF", "med"), "proc_start": ("Endpoint", "info"),
-       "dns_query": ("Wazuh", "info")}
+       "dns_query": ("Wazuh", "info"), "fw_allow": ("Firewall", "info"), "log": ("Log", "info")}
 
 
 BLOCK_EVENTS = ("fw_deny", "waf_block")  # deny/block records are blocked events by definition
@@ -176,11 +177,17 @@ def build_event(ev, t=None, **o):
 
 def finalize(e, bl_set=None):
     bl = (e.ip in bl_set) if bl_set is not None else is_bl(e.ip)
-    if e.ip and bl and e.ev in C.ATKEV:
+    blocklisted = bool(e.ip and bl and e.ev in C.ATKEV)
+    if blocklisted:
         e.ev, e.src, e.sev, e.blocked = "fw_deny", "Firewall", "low", True
+        e.fl = {**(e.fl or {}), "blocklisted": True}
     if e.ev in BLOCK_EVENTS:  # a deny/block record is itself a blocked event
         e.blocked = True
-    e.msg = _ev_msg(e)
+    if e.origin == "ingested" and e.msg:
+        # Real logs keep the device's own wording (more truthful than a generated sentence).
+        e.msg = (f"Blocked (IP on the APSOVIA blocklist): {e.msg}" if blocklisted else e.msg)[:500]
+    else:
+        e.msg = _ev_msg(e)
     e.code = "EV-%d" % Counter.next("ev")
     return e
 
@@ -439,7 +446,9 @@ def _travel(logins):
     One pass over the time-sorted logins: compare each with the latest earlier login from every other country
     (the latest is the closest, so no pair is missed). Replaces an all-pairs check that grew with the square."""
     last = {}
-    for e in sorted(logins, key=lambda e: e.t):
+    # An unknown country (XX: no GeoIP for that address) is not evidence of travel; comparing it would flag every
+    # employee who signs in at the office and then over VPN.
+    for e in sorted((e for e in logins if e.cc not in ("", "XX")), key=lambda e: e.t):
         if any(c != e.cc and (e.t - t).total_seconds() < 3600 for c, t in last.items()):
             return True
         last[e.cc] = e.t
@@ -808,12 +817,15 @@ def fire(m, f, n, ctx, backfill=False):
             ex.save(update_fields=["ev_ids", "evn", "origin"])
         return
     tp = [M["ttl"], f["sev"], M["tac"], M["mt"] + " " + M["mn"], M["ow"], M["iso"], M["nist"], M["cis"], M["rs"][0][1]]
+    origin = _evidence_origin(f["ids"])
+    # The simulator derives a stand-in IP from the host name; real evidence never gets an invented address.
+    alert_ip = f.get("ip") or ("" if origin == "ingested" else hip(f.get("host") or f["ent"]))
     a = Alert.objects.create(code="ALR-%d" % Counter.next("alr", 1000), t=n, title=tp[0], severity=tp[1], tactic=tp[2],
                              technique=tp[3], owasp=tp[4], iso=tp[5], nist=tp[6], cis=tp[7], response=tp[8], asset=f["asset"],
-                             ip=f.get("ip") or hip(f.get("host") or f["ent"]), user=f.get("user", ""), host=f.get("host", ""),
+                             ip=alert_ip, user=f.get("user", ""), host=f.get("host", ""),
                              entity=f["ent"], rule=M["rid"], method=m, crit=f["why"], ev_ids=f["ids"], evn=len(f["ids"]),
                              t_event=f["t0"], hist=[[int(n.timestamp() * 1000), f["sev"]]], read=backfill,
-                             origin=_evidence_origin(f["ids"]))
+                             origin=origin)
     ctx["recent"].insert(0, a)
     Counter.add("fired")
     DetectionRule.objects.filter(idx=m).update(last=n)
