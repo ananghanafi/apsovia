@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><title>APSOVIA – Cara Kerja Log Sources dan Assets</title>
+<style>
+@page{size:A4;margin:16mm 15mm 16mm 15mm}
+*{box-sizing:border-box}
+body{font:10.5pt/1.5 "Helvetica Neue",Arial,sans-serif;color:#141B33;margin:0}
+h1{font-size:24pt;margin:0 0 4px;color:#0E1630;letter-spacing:.01em}
+h2{font-size:14.5pt;margin:20px 0 6px;color:#0E1630;border-bottom:2px solid #C77A00;padding-bottom:3px;break-after:avoid}
+h3{font-size:11.5pt;margin:12px 0 4px;color:#2B4A9C;break-after:avoid}
+p{margin:0 0 7px}
+.eyebrow{font-size:8.5pt;font-weight:700;letter-spacing:.16em;color:#C77A00;text-transform:uppercase}
+.sub{color:#59617A;font-size:11pt;margin-bottom:10px}
+.meta{font-size:9pt;color:#59617A;border-top:1px solid #DDE2EE;padding-top:6px;margin-top:8px}
+.box{background:#EAF0FC;border-radius:6px;padding:8px 11px;margin:8px 0;font-size:9.8pt}
+.warn{background:#FDECEC;border-radius:6px;padding:8px 11px;margin:8px 0;font-size:9.8pt}
+.fig{margin:8px 0 4px;break-inside:avoid}
+.cap{font-size:8.8pt;color:#59617A;margin:2px 0 10px}
+table{border-collapse:collapse;width:100%;font-size:9.2pt;margin:6px 0 10px;break-inside:auto}
+th,td{border-bottom:1px solid #DDE2EE;padding:5px 6px;text-align:left;vertical-align:top}
+th{background:#F2F4FA;font-size:8.6pt;text-transform:uppercase;letter-spacing:.04em;color:#59617A}
+tr{break-inside:avoid}
+ol,ul{margin:0 0 8px;padding-left:18px}li{margin:2px 0}
+code{font:9pt ui-monospace,Menlo,monospace;background:#F2F4FA;padding:0 3px;border-radius:3px}
+.pb{break-before:page}
+.story{border-left:2px solid #DDE2EE;margin:6px 0 8px 4px;padding-left:12px}
+.story div{margin:0 0 6px;break-inside:avoid}
+.story b{color:#0E1630}
+.t{font:8.6pt ui-monospace,Menlo,monospace;color:#59617A}
+svg text{font-family:"Helvetica Neue",Arial,sans-serif}
+</style></head><body>
+
+<div class="eyebrow">APSOVIA · Cyber Security System</div>
+<h1>Cara Kerja Penerimaan Log dan Inventaris Aset</h1>
+<div class="sub">Bagaimana log dari perangkat kantor masuk ke APSOVIA, berubah menjadi alert dan incident, dan bagaimana daftar aset melindungi perangkat penting.</div>
+
+<h2>Ringkasan</h2>
+<ul>
+<li><b>Log Sources</b> (menu di bawah SIEM): tempat mendaftarkan setiap perangkat atau agent yang boleh mengirim log. Firewall dikenali dari alamat IP-nya; agent di server memakai token rahasia.</li>
+<li><b>Pipeline log</b>: setiap baris log dibaca sesuai formatnya (FortiGate, Palo Alto/CEF, Windows, Wazuh, JSON), dirapikan, dibuang bila duplikat, lalu disimpan sebagai <b>data asli</b>.</li>
+<li><b>Mesin deteksi</b> memeriksa log baru setiap detik dengan 10 aturan serangan, membuat <b>alert</b>, membuka <b>incident</b> untuk High/Critical, dan mengirim <b>email Critical</b>.</li>
+<li><b>Assets</b> (menu di bawah Vulnerability Scan): daftar perangkat beserta IP, pemilik, lokasi, dan <b>tingkat kepentingan</b>. Aset yang ditandai <b>Protected</b> tidak pernah diblokir, diisolasi, atau dinonaktifkan, baik oleh analis maupun oleh mesin.</li>
+</ul>
+<div class="box"><b>Status per 2 Desember 2026:</b> data demo sudah dikosongkan dan mode demo dimatikan. Jalur ini sudah diuji dengan sampel log berformat resmi vendor, termasuk lewat jaringan (syslog dan HTTP). Perangkat kantor yang sesungguhnya belum disambungkan.</div>
+
+<h2>1. Alur keseluruhan</h2>
+<div class="fig">
+<svg viewBox="0 0 680 560" width="100%" role="img" aria-label="Alur dari perangkat ke laporan">
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#59617A"/></marker></defs>
+<!-- sources -->
+<g font-size="11">
+<rect x="10" y="10" width="200" height="54" rx="8" fill="#FFF4E2" stroke="#C77A00"/><text x="110" y="32" text-anchor="middle" font-weight="700">Firewall, switch, router</text><text x="110" y="50" text-anchor="middle" fill="#59617A">kirim syslog (UDP/TCP 5514)</text>
+<rect x="240" y="10" width="200" height="54" rx="8" fill="#FFF4E2" stroke="#C77A00"/><text x="340" y="32" text-anchor="middle" font-weight="700">Server Windows / Linux</text><text x="340" y="50" text-anchor="middle" fill="#59617A">agent kirim HTTPS + token</text>
+<rect x="470" y="10" width="200" height="54" rx="8" fill="#FFF4E2" stroke="#C77A00"/><text x="570" y="32" text-anchor="middle" font-weight="700">File ekspor log</text><text x="570" y="50" text-anchor="middle" fill="#59617A">diimpor manual</text>
+<path d="M110 64 V76 H200 V90" fill="none" stroke="#59617A" marker-end="url(#ar)"/><path d="M340 64 V90" stroke="#59617A" marker-end="url(#ar)"/><path d="M570 64 V76 H480 V90" fill="none" stroke="#59617A" marker-end="url(#ar)"/>
+<!-- log sources -->
+<rect x="140" y="92" width="400" height="50" rx="8" fill="#EAF0FC" stroke="#2B4A9C"/><text x="340" y="113" text-anchor="middle" font-weight="700">Log Sources</text><text x="340" y="131" text-anchor="middle" fill="#59617A">kenali pengirim dari IP atau token · tolak yang tidak terdaftar / dimatikan</text>
+<path d="M340 142 V164" stroke="#59617A" marker-end="url(#ar)"/>
+<rect x="140" y="164" width="400" height="50" rx="8" fill="#EAF0FC" stroke="#2B4A9C"/><text x="340" y="185" text-anchor="middle" font-weight="700">Pipeline log</text><text x="340" y="203" text-anchor="middle" fill="#59617A">baca format · rapikan · buang duplikat · tandai "data asli"</text>
+<path d="M340 214 V236" stroke="#59617A" marker-end="url(#ar)"/>
+<rect x="140" y="236" width="400" height="44" rx="8" fill="#fff" stroke="#2B4A9C"/><text x="340" y="256" text-anchor="middle" font-weight="700">Security Events (database)</text><text x="340" y="272" text-anchor="middle" fill="#59617A">disimpan 8 hari · bisa dicari di SIEM dan Security Events</text>
+<path d="M340 280 V302" stroke="#59617A" marker-end="url(#ar)"/>
+<rect x="140" y="302" width="400" height="44" rx="8" fill="#EAF0FC" stroke="#2B4A9C"/><text x="340" y="322" text-anchor="middle" font-weight="700">Mesin deteksi</text><text x="340" y="338" text-anchor="middle" fill="#59617A">10 aturan serangan · setiap 1 detik</text>
+<path d="M340 346 V368" stroke="#59617A" marker-end="url(#ar)"/>
+<!-- alert incident email -->
+<rect x="40" y="368" width="170" height="44" rx="8" fill="#FDECEC" stroke="#C62828"/><text x="125" y="388" text-anchor="middle" font-weight="700">Alert</text><text x="125" y="404" text-anchor="middle" fill="#59617A">Low · Medium · High · Critical</text>
+<rect x="255" y="368" width="170" height="44" rx="8" fill="#FDECEC" stroke="#C62828"/><text x="340" y="388" text-anchor="middle" font-weight="700">Incident</text><text x="340" y="404" text-anchor="middle" fill="#59617A">untuk High dan Critical</text>
+<rect x="470" y="368" width="170" height="44" rx="8" fill="#FDECEC" stroke="#C62828"/><text x="555" y="388" text-anchor="middle" font-weight="700">Email Critical</text><text x="555" y="404" text-anchor="middle" fill="#59617A">hanya dari data asli</text>
+<path d="M340 346 V358 H125 V366" fill="none" stroke="#59617A" marker-end="url(#ar)"/>
+<path d="M210 390 H253" stroke="#59617A" marker-end="url(#ar)"/><path d="M425 390 H468" stroke="#59617A" marker-end="url(#ar)"/>
+<path d="M340 412 V434" stroke="#59617A" marker-end="url(#ar)"/>
+<!-- response + assets -->
+<rect x="140" y="434" width="300" height="48" rx="8" fill="#EAF0FC" stroke="#2B4A9C"/><text x="290" y="455" text-anchor="middle" font-weight="700">Response Center</text><text x="290" y="472" text-anchor="middle" fill="#59617A">usulan tindakan · persetujuan SOC Lead</text>
+<rect x="480" y="434" width="190" height="48" rx="8" fill="#E7F4EA" stroke="#2E7D32"/><text x="575" y="455" text-anchor="middle" font-weight="700">Assets + Protected list</text><text x="575" y="472" text-anchor="middle" fill="#59617A">kepentingan · larangan</text>
+<path d="M478 458 H442" stroke="#2E7D32" stroke-dasharray="4 3" marker-end="url(#ar)"/>
+<path d="M290 482 V504" stroke="#59617A" marker-end="url(#ar)"/>
+<rect x="140" y="504" width="300" height="44" rx="8" fill="#fff" stroke="#2B4A9C"/><text x="290" y="524" text-anchor="middle" font-weight="700">Verifikasi → Laporan &amp; Audit log</text><text x="290" y="540" text-anchor="middle" fill="#59617A">serangan berhenti? semua langkah tercatat</text>
+</g></svg></div>
+<div class="cap">Gambar 1. Dari perangkat kantor sampai laporan. Kotak hijau: Assets dan Protected list ikut diperiksa sebelum tindakan dijalankan.</div>
+
+<div class="pb"></div>
+<h2>2. Pipeline log: apa yang terjadi pada setiap baris log</h2>
+<div class="fig">
+<svg viewBox="0 0 680 298" width="100%" role="img" aria-label="Langkah pipeline log">
+<defs><marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#59617A"/></marker></defs>
+<g font-size="10.5">
+<g>
+<rect x="10" y="14" width="150" height="76" rx="8" fill="#FFF4E2" stroke="#C77A00"/><text x="85" y="34" text-anchor="middle" font-weight="700">1. Terima</text><text x="85" y="52" text-anchor="middle" fill="#59617A">syslog / HTTP / file</text><text x="85" y="68" text-anchor="middle" fill="#59617A">maks. 1 MB per kiriman</text>
+<rect x="180" y="14" width="150" height="76" rx="8" fill="#EAF0FC" stroke="#2B4A9C"/><text x="255" y="34" text-anchor="middle" font-weight="700">2. Kenali pengirim</text><text x="255" y="52" text-anchor="middle" fill="#59617A">IP terdaftar atau token</text><text x="255" y="68" text-anchor="middle" fill="#59617A">lainnya ditolak</text>
+<rect x="350" y="14" width="150" height="76" rx="8" fill="#EAF0FC" stroke="#2B4A9C"/><text x="425" y="34" text-anchor="middle" font-weight="700">3. Baca format</text><text x="425" y="52" text-anchor="middle" fill="#59617A">FortiGate · CEF · Windows</text><text x="425" y="68" text-anchor="middle" fill="#59617A">Wazuh · JSON · otomatis</text>
+<rect x="520" y="14" width="150" height="76" rx="8" fill="#EAF0FC" stroke="#2B4A9C"/><text x="595" y="34" text-anchor="middle" font-weight="700">4. Petakan jenis</text><text x="595" y="52" text-anchor="middle" fill="#59617A">login gagal, deny, SQLi,</text><text x="595" y="68" text-anchor="middle" fill="#59617A">malware, scan, ...</text>
+<path d="M160 52 H178" stroke="#59617A" marker-end="url(#ar2)"/><path d="M330 52 H348" stroke="#59617A" marker-end="url(#ar2)"/><path d="M500 52 H518" stroke="#59617A" marker-end="url(#ar2)"/>
+<path d="M595 90 V112 H85 V128" fill="none" stroke="#59617A" marker-end="url(#ar2)"/>
+<rect x="10" y="130" width="150" height="76" rx="8" fill="#EAF0FC" stroke="#2B4A9C"/><text x="85" y="150" text-anchor="middle" font-weight="700">5. Jaga waktu</text><text x="85" y="168" text-anchor="middle" fill="#59617A">jam perangkat meleset</text><text x="85" y="184" text-anchor="middle" fill="#59617A">&gt; 24 jam → waktu terima</text>
+<rect x="180" y="130" width="150" height="76" rx="8" fill="#EAF0FC" stroke="#2B4A9C"/><text x="255" y="150" text-anchor="middle" font-weight="700">6. Buang duplikat</text><text x="255" y="168" text-anchor="middle" fill="#59617A">sidik jari tiap baris</text><text x="255" y="184" text-anchor="middle" fill="#59617A">kiriman ulang diabaikan</text>
+<rect x="350" y="130" width="150" height="76" rx="8" fill="#EAF0FC" stroke="#2B4A9C"/><text x="425" y="150" text-anchor="middle" font-weight="700">7. Negara &amp; blocklist</text><text x="425" y="168" text-anchor="middle" fill="#59617A">IP internal / dari log / XX</text><text x="425" y="184" text-anchor="middle" fill="#59617A">IP diblokir ditandai</text>
+<rect x="520" y="130" width="150" height="76" rx="8" fill="#E7F4EA" stroke="#2E7D32"/><text x="595" y="150" text-anchor="middle" font-weight="700">8. Simpan</text><text x="595" y="168" text-anchor="middle" fill="#59617A">tanda "data asli" + sumber</text><text x="595" y="184" text-anchor="middle" fill="#59617A">penghitung diperbarui</text>
+<path d="M160 168 H178" stroke="#59617A" marker-end="url(#ar2)"/><path d="M330 168 H348" stroke="#59617A" marker-end="url(#ar2)"/><path d="M500 168 H518" stroke="#59617A" marker-end="url(#ar2)"/>
+</g>
+<g>
+<rect x="10" y="234" width="320" height="56" rx="8" fill="#FDECEC" stroke="#C62828"/><text x="170" y="256" text-anchor="middle" font-weight="700">Tidak terbaca</text><text x="170" y="274" text-anchor="middle" fill="#59617A">dihitung "gagal" + kesalahan terakhir, tidak ditebak</text>
+<rect x="350" y="234" width="320" height="56" rx="8" fill="#F2F4FA" stroke="#59617A"/><text x="510" y="256" text-anchor="middle" font-weight="700">Terbaca tapi bukan serangan</text><text x="510" y="274" text-anchor="middle" fill="#59617A">disimpan sebagai log biasa, bisa dicari, tanpa alert</text>
+<text x="10" y="224" fill="#59617A" font-size="10">Selain menjadi event keamanan, sebuah baris bisa berakhir sebagai salah satu dari dua hal ini:</text>
+</g></g></svg></div>
+<div class="cap">Gambar 2. Delapan langkah setiap baris log. Baris yang formatnya tidak dikenali berhenti di langkah 3 dan dicatat sebagai gagal; baris yang terbaca tetapi bukan serangan tetap disimpan sebagai log biasa.</div>
+<p>Semua angka ini tampil per sumber di halaman <b>Log Sources</b>: diterima, persentase terbaca, event keamanan, gagal, duplikat, dan kesalahan terakhir. Persentase terbaca yang rendah biasanya berarti format yang dipilih tidak cocok dengan yang dikirim perangkat.</p>
+
+<h3>Format yang dipahami</h3>
+<table><tr><th style="width:22%">Format</th><th style="width:30%">Perangkat</th><th>Dikenali sebagai</th></tr>
+<tr><td>FortiGate</td><td>FortiGate (syslog bawaan)</td><td>koneksi ditolak/diizinkan, port scan, IPS, WAF (SQLi, XSS, dll.), antivirus, login VPN gagal/berhasil</td></tr>
+<tr><td>CEF</td><td>Palo Alto, Check Point, Imperva, Trend Micro, dll.</td><td>deny/allow, SQLi, serangan web, port scan, malware, login, exploit</td></tr>
+<tr><td>Windows Security</td><td>Server &amp; PC Windows (lewat Winlogbeat, NXLog, Wazuh)</td><td>4625 login gagal, 4624 login, 1102 log dihapus, 4719 audit diubah, 4728/4732 ditambah ke grup admin</td></tr>
+<tr><td>Wazuh</td><td>Wazuh alerts.json</td><td>login gagal/berhasil, SQL injection, serangan web, rootkit/malware, scan</td></tr>
+<tr><td>JSON APSOVIA</td><td>Skrip buatan sendiri</td><td>langsung memakai kolom APSOVIA</td></tr></table>
+
+<div class="pb"></div>
+<h2>3. Inventaris aset</h2>
+<div class="fig">
+<svg viewBox="0 0 680 300" width="100%" role="img" aria-label="Alur inventaris aset">
+<defs><marker id="ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#59617A"/></marker></defs>
+<g font-size="10.5">
+<rect x="10" y="40" width="160" height="56" rx="8" fill="#FFF4E2" stroke="#C77A00"/><text x="90" y="62" text-anchor="middle" font-weight="700">Form di halaman Assets</text><text x="90" y="80" text-anchor="middle" fill="#59617A">satu per satu</text>
+<rect x="10" y="130" width="160" height="56" rx="8" fill="#FFF4E2" stroke="#C77A00"/><text x="90" y="152" text-anchor="middle" font-weight="700">Impor CSV dari Excel</text><text x="90" y="170" text-anchor="middle" fill="#59617A">judul kolom ID/EN</text>
+<path d="M170 68 H220 V104 H238" fill="none" stroke="#59617A" marker-end="url(#ar3)"/><path d="M170 158 H220 V122 H238" fill="none" stroke="#59617A" marker-end="url(#ar3)"/>
+<rect x="240" y="70" width="180" height="88" rx="8" fill="#EAF0FC" stroke="#2B4A9C"/><text x="330" y="94" text-anchor="middle" font-weight="700">Assets (inventaris)</text><text x="330" y="112" text-anchor="middle" fill="#59617A">nama host · IP · jenis · OS</text><text x="330" y="128" text-anchor="middle" fill="#59617A">PIC · lokasi · kepentingan</text><text x="330" y="144" text-anchor="middle" fill="#59617A">Protected ya/tidak</text>
+<path d="M420 90 H460 V40 H478" fill="none" stroke="#59617A" marker-end="url(#ar3)"/><path d="M420 104 H460 V100 H478" fill="none" stroke="#59617A" marker-end="url(#ar3)"/><path d="M420 124 H460 V160 H478" fill="none" stroke="#59617A" marker-end="url(#ar3)"/><path d="M420 140 H450 V220 H478" fill="none" stroke="#59617A" marker-end="url(#ar3)"/>
+<rect x="480" y="14" width="190" height="52" rx="8" fill="#E7F4EA" stroke="#2E7D32"/><text x="575" y="36" text-anchor="middle" font-weight="700">Protected list</text><text x="575" y="54" text-anchor="middle" fill="#59617A">tidak pernah diblokir/diisolasi</text>
+<rect x="480" y="74" width="190" height="52" rx="8" fill="#fff" stroke="#2B4A9C"/><text x="575" y="96" text-anchor="middle" font-weight="700">Daftar host</text><text x="575" y="114" text-anchor="middle" fill="#59617A">tombol Isolate menemukannya</text>
+<rect x="480" y="134" width="190" height="52" rx="8" fill="#fff" stroke="#2B4A9C"/><text x="575" y="156" text-anchor="middle" font-weight="700">Detail incident</text><text x="575" y="174" text-anchor="middle" fill="#59617A">kepentingan, IP, PIC terlihat</text>
+<rect x="480" y="194" width="190" height="52" rx="8" fill="#fff" stroke="#2B4A9C"/><text x="575" y="216" text-anchor="middle" font-weight="700">"Last log seen"</text><text x="575" y="234" text-anchor="middle" fill="#59617A">dicocokkan dengan event</text>
+<rect x="240" y="196" width="180" height="50" rx="8" fill="#F2F4FA" stroke="#59617A"/><text x="330" y="217" text-anchor="middle" font-weight="700">Security Events</text><text x="330" y="234" text-anchor="middle" fill="#59617A">nama host / IP di log</text>
+<path d="M420 221 H478" stroke="#59617A" stroke-dasharray="4 3"/>
+<text x="10" y="284" fill="#59617A" font-size="10">Hanya Admin dan Engineer yang boleh menambah, mengubah, mengimpor, atau menghapus aset. Semua perubahan tercatat di Audit Log.</text>
+</g></svg></div>
+<div class="cap">Gambar 3. Aset diisi lewat form atau CSV, lalu otomatis dipakai oleh Protected list, tombol Isolate, detail incident, dan pemantauan "Last log seen".</div>
+<ul>
+<li><b>Nama aset harus sama dengan nama host di log</b>, misalnya <code>DC01</code> atau <code>web-prod-01</code>. Dari nama itulah alert, incident, dan tombol Isolate menemukan perangkatnya.</li>
+<li><b>Tingkat kepentingan:</b> Critical (bisnis berhenti tanpanya: database inti, firewall, domain controller), High, Medium, Low.</li>
+<li><b>Protected</b>: nama dan semua IP aset masuk Protected list. Isian Protected list yang Anda ketik manual tidak diubah.</li>
+<li><b>"No logs in 24 h"</b> untuk server yang seharusnya mengirim log berarti ada celah pemantauan: periksa sumber lognya.</li>
+</ul>
+
+<h2>4. Contoh: tebak password VPN lewat FortiGate</h2>
+<div class="story">
+<div><span class="t">10:02:00 – 10:02:25 · FortiGate</span><br><b>Enam login VPN gagal</b> untuk akun r.pratama dari satu IP luar. FortiGate mengirim enam baris syslog ke APSOVIA port 5514.</div>
+<div><span class="t">10:02:40 · FortiGate</span><br><b>Login ketujuh berhasil</b> ("SSL tunnel up") dari IP yang sama.</div>
+<div><span class="t">± 1 detik · Log Sources + pipeline</span><br>Pengirim dikenali dari IP-nya (sumber <code>fw-hq</code>). Baris dibaca dengan format FortiGate dan menjadi event "login gagal" dan "login berhasil", bertanda data asli.</div>
+<div><span class="t">± 1 detik · Mesin deteksi</span><br>Aturan R-1001 cocok: berhasil setelah 5 kali atau lebih gagal → <b>alert Critical</b> → <b>incident</b> otomatis (respons 15 menit, selesai 4 jam) → <b>email Critical</b> ke tim.</div>
+<div><span class="t">Beberapa detik · Response Center</span><br>Usulan: blokir IP (risiko rendah, otomatis setelah 8 detik kecuali IP-nya ada di Protected list), reset kredensial dan nonaktifkan akun (menunggu persetujuan SOC Lead).</div>
+<div><span class="t">Setelahnya · Tim SOC</span><br>Analis menangani incident; verifikasi memastikan serangan berhenti; semua langkah tercatat di Audit Log.</div>
+</div>
+<p class="cap">Skenario ini sudah dijalankan lewat jaringan memakai sampel log FortiGate (<code>docs/samples/fortigate.log</code>) di database uji terpisah, dan hasilnya sesuai: alert Critical, incident, dan email masuk antrean.</p>
+
+<div class="pb"></div>
+<h2>5. Siapa boleh apa</h2>
+<table><tr><th style="width:34%">Kegiatan</th><th>Admin</th><th>Engineer</th><th>Analyst</th><th>Viewer</th><th>Vendor</th></tr>
+<tr><td>Melihat Assets dan Log Sources</td><td>Ya</td><td>Ya</td><td>Ya</td><td>Ya</td><td>Tidak</td></tr>
+<tr><td>Menambah, mengubah, mengimpor, menghapus aset</td><td>Ya</td><td>Ya</td><td>Tidak</td><td>Tidak</td><td>Tidak</td></tr>
+<tr><td>Menandai aset Protected</td><td>Ya</td><td>Ya</td><td>Tidak</td><td>Tidak</td><td>Tidak</td></tr>
+<tr><td>Menambah sumber log, mengganti token, mematikan, menghapus</td><td>Ya</td><td>Tidak</td><td>Tidak</td><td>Tidak</td><td>Tidak</td></tr></table>
+<p>Semua perubahan tercatat di Audit Log, yang tidak bisa diubah atau dihapus. Token sumber log hanya ditampilkan sekali dan tidak pernah ditulis ke audit log.</p>
+
+<h2>6. Langkah memulai</h2>
+<ol>
+<li><b>Isi inventaris aset.</b> Buka Assets → <i>Download template</i>, isi di Excel, simpan sebagai CSV (UTF-8), lalu <i>Import</i>. Tandai server, firewall, dan domain controller yang kritis sebagai <b>Protected</b>.</li>
+<li><b>Daftarkan sumber log.</b> Buka Log Sources → isi nama, format, dan IP pengirim (untuk firewall). Untuk agent, salin token yang muncul.</li>
+<li><b>Arahkan perangkat</b> ke alamat yang tertera di Log Sources, dengan contoh konfigurasi di <code>docs/INGEST.md</code> (FortiGate, Palo Alto, Fluent Bit).</li>
+<li><b>Uji dengan log asli.</b> Status sumber harus <i>Receiving</i> dengan persentase terbaca mendekati 100%. Lakukan uji aman, misalnya 6 kali salah password pada akun uji, dan pastikan alert muncul dengan user dan IP yang benar.</li>
+<li><b>Beri tahu penerima email Critical</b> sebelum perangkat pertama tersambung.</li>
+</ol>
+
+<h2>7. Batasan saat ini</h2>
+<table><tr><th style="width:32%">Hal</th><th>Keterangan</th></tr>
+<tr><td>Log dari perangkat kantor</td><td>Belum diuji. Format diuji dengan sampel resmi vendor; firmware dan pengaturan perangkat bisa mengubah nama kolom, sehingga uji langkah 4 wajib dilakukan.</td></tr>
+<tr><td>Negara asal IP (GeoIP)</td><td>Belum tersambung. Negara diambil dari log bila perangkat menyediakannya (FortiGate); selain itu tampil "XX" dan tidak dipakai untuk deteksi "impossible travel".</td></tr>
+<tr><td>Tindakan ke perangkat</td><td>Blokir, isolasi, dan nonaktifkan akun baru tercatat di APSOVIA; perangkat aslinya belum menerima perintah sampai konektor dibuat. Lakukan juga secara manual di perangkatnya.</td></tr>
+<tr><td>Penerima syslog di server produksi</td><td>Dijalankan sebagai layanan tersendiri (<code>deploy/apsovia-syslog.service</code>); port 5514 hanya dibuka untuk perangkat yang terdaftar.</td></tr></table>
+
+<div class="meta">Disusun dari kode APSOVIA per 2 Desember 2026 (commit e844625). Detail teknis: <code>docs/INGEST.md</code>, <code>docs/LAPORAN_PERUBAHAN.md</code> bagian 23–24, dan <code>deploy/README.md</code>.</div>
+</body></html>
