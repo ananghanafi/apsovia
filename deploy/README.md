@@ -25,7 +25,7 @@ browser ──HTTPS──> nginx :443 ──http──> gunicorn 127.0.0.1:8000 
    ```
    sudo useradd --system --home /opt/apsovia --shell /usr/sbin/nologin apsovia
    sudo git clone <repo> /opt/apsovia && cd /opt/apsovia
-   python3 -m venv .venv && .venv/bin/pip install -r requirements.txt gunicorn
+   python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
    ```
 2. Fill in `/opt/apsovia/.env` from `production.env.example`, then `chmod 600 .env`. Store
    `MFA_ENCRYPTION_KEY` and `BACKUP_ENCRYPTION_KEY` in the password manager.

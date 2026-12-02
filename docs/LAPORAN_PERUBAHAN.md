@@ -432,3 +432,39 @@ Ada 29 skenario serangan, masing-masing harus gagal. Semua dijalankan di databas
 2. Byte NUL (`%00` di URL, `\u0000` di JSON, `0x00` di form) membuat PostgreSQL menolak query, sehingga halaman crash dengan error 500. Sekarang `RejectNulBytesMiddleware` menolak request seperti itu dengan 400 sebelum sampai ke database.
 
 Pemeriksaan kode tambahan: semua HTML yang disusun di Python (`charts.py`, templatetags) meng-escape data dari log, dan JavaScript memasukkan data server lewat `textContent` atau `esc()`. Seluruh suite 156 test lulus.
+
+## 22. Kesiapan server produksi (B6 tahap 1–3)
+
+**Tahap 1: pengaturan produksi**
+- `manage.py check --deploy` dengan pengaturan produksi hanya menyisakan 2 peringatan, tentang HSTS untuk subdomain dan preload. Keduanya sengaja dijadikan pilihan (`DJANGO_HSTS_INCLUDE_SUBDOMAINS`, `DJANGO_HSTS_PRELOAD`, default mati), karena bisa memutus subdomain lain milik organisasi yang belum memakai HTTPS. Dengan keduanya dinyalakan, hasil pemeriksaan bersih.
+- Ditambahkan:
+  - Tolak `DJANGO_ALLOWED_HOSTS=*` di produksi.
+  - `POSTGRES_SSLMODE` untuk koneksi terenkripsi ke database di server lain.
+  - SameSite eksplisit untuk cookie sesi dan CSRF.
+- Sudah ada sebelumnya: `DEBUG` mati secara default, dan aplikasi menolak start tanpa `SECRET_KEY` yang kuat.
+
+**Tahap 2: HTTPS dan cookie**: dibuktikan oleh `soc/tests_deploy.py` (6 test, proses Django terpisah dengan environment produksi):
+- HTTP dialihkan (301) ke HTTPS.
+- HSTS satu tahun.
+- Cookie sesi dan CSRF hanya dikirim lewat HTTPS.
+- Host tak dikenal ditolak (400).
+- Halaman error tanpa detail teknis.
+- `X-Forwarded-Proto` hanya dipercaya jika `DJANGO_BEHIND_PROXY=1`.
+- Secret kosong, placeholder, atau terlalu pendek membuat aplikasi menolak start.
+
+**Tahap 3: nginx + gunicorn + systemd** (`deploy/`):
+- Berkas yang dibuat: konfigurasi gunicorn (hanya di 127.0.0.1, batas ukuran request), situs nginx (redirect ke HTTPS, TLS 1.2/1.3, batas login 30/menit dengan status 429, blokir `.env`/`.git`, maksimal body 2 MB, menolak Host tak dikenal), unit systemd untuk web dan engine (restart otomatis, sandbox), `production.env.example` tanpa secret, dan `deploy/README.md` (langkah deploy plus checklist keamanan server untuk tahap 6).
+- gunicorn 27.0.1 ditambahkan ke `requirements.txt`.
+- Diuji di laptop dengan susunan sungguhan (nginx 1.31 → gunicorn → APSOVIA, sertifikat self-signed, database uji terpisah yang kemudian dihapus):
+  - HTTP dialihkan (301) ke HTTPS, dan header HSTS serta CSP ada.
+  - Header Server tanpa versi.
+  - `/.env` dan `/.git` mendapat 403.
+  - File statis disajikan nginx.
+  - Host palsu diputus.
+  - Body 3 MB ditolak dengan 413.
+  - Login lewat HTTPS dengan cookie Secure berhasil.
+  - `X-Forwarded-For` palsu diabaikan, dan audit mencatat IP sebenarnya.
+  - Batas login bekerja (21 request lolos, berikutnya 429).
+  - gunicorn hanya mendengar di loopback.
+  - Engine berjalan dalam mode produksi.
+- **Penyesuaian dari pengujian:** batas login semula 10 per menit dengan kode 503. Itu terlalu ketat untuk kantor yang memakai satu IP publik bersama, dan 503 menyesatkan karena terlihat seperti server rusak. Sekarang 30 per menit, cadangan 20, kode 429.
