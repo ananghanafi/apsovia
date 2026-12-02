@@ -1,0 +1,1515 @@
+[
+ {
+  "no": 1,
+  "key": "dashboard",
+  "title": "Dashboard",
+  "group": "Summary",
+  "path": "/",
+  "image": "01-dashboard.png",
+  "annotated": "01-dashboard-annotated.png",
+  "components": [
+   {
+    "title": "Blocked Attacks",
+    "cls": "card kc kc-link",
+    "id": "",
+    "x": 266,
+    "y": 176,
+    "w": 279,
+    "h": 185,
+    "no": 1
+   },
+   {
+    "title": "Malware Detected",
+    "cls": "card kc kc-link",
+    "id": "",
+    "x": 557,
+    "y": 176,
+    "w": 279,
+    "h": 185,
+    "no": 2
+   },
+   {
+    "title": "Vulnerabilities Found",
+    "cls": "card kc kc-link",
+    "id": "",
+    "x": 848,
+    "y": 176,
+    "w": 279,
+    "h": 185,
+    "no": 3
+   },
+   {
+    "title": "Suspicious Logins",
+    "cls": "card kc kc-link",
+    "id": "",
+    "x": 1139,
+    "y": 176,
+    "w": 279,
+    "h": 185,
+    "no": 4
+   },
+   {
+    "title": "Attacks Over Time",
+    "cls": "card bchart",
+    "id": "atk-chart",
+    "x": 266,
+    "y": 373,
+    "w": 733,
+    "h": 368,
+    "no": 5
+   },
+   {
+    "title": "Total Security Events",
+    "cls": "card sev-card",
+    "id": "",
+    "x": 1011,
+    "y": 373,
+    "w": 407,
+    "h": 368,
+    "no": 6
+   },
+   {
+    "title": "Live Attack Map",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 753,
+    "w": 684,
+    "h": 375,
+    "no": 7
+   },
+   {
+    "title": "Top Threat Sources",
+    "cls": "card",
+    "id": "",
+    "x": 962,
+    "y": 753,
+    "w": 456,
+    "h": 375,
+    "no": 8
+   },
+   {
+    "title": "Threat Overview",
+    "cls": "card bchart",
+    "id": "ov-chart",
+    "x": 266,
+    "y": 1140,
+    "w": 376,
+    "h": 292,
+    "no": 9
+   },
+   {
+    "title": "Top Alerts",
+    "cls": "card",
+    "id": "",
+    "x": 654,
+    "y": 1140,
+    "w": 376,
+    "h": 292,
+    "no": 10
+   },
+   {
+    "title": "Threat Severity",
+    "cls": "card sev-card",
+    "id": "",
+    "x": 1042,
+    "y": 1140,
+    "w": 376,
+    "h": 292,
+    "no": 11
+   },
+   {
+    "title": "Active Vulnerabilities",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 1443,
+    "w": 570,
+    "h": 359,
+    "no": 12
+   },
+   {
+    "title": "Latest Attack & Incident Log",
+    "cls": "card",
+    "id": "",
+    "x": 848,
+    "y": 1443,
+    "w": 570,
+    "h": 359,
+    "no": 13
+   }
+  ]
+ },
+ {
+  "no": 2,
+  "key": "flow",
+  "title": "Security Flow",
+  "group": "Security Flow",
+  "path": "/flow/",
+  "image": "02-flow.png",
+  "annotated": "02-flow-annotated.png",
+  "components": [
+   {
+    "title": "Security Events",
+    "cls": "card stg",
+    "id": "",
+    "x": 266,
+    "y": 176,
+    "w": 684,
+    "h": 81,
+    "no": 1
+   },
+   {
+    "title": "Latest End-to-End Trail",
+    "cls": "card",
+    "id": "",
+    "x": 962,
+    "y": 176,
+    "w": 456,
+    "h": 428,
+    "no": 2
+   },
+   {
+    "title": "Smart Detection Engine",
+    "cls": "card stg",
+    "id": "",
+    "x": 266,
+    "y": 297,
+    "w": 684,
+    "h": 81,
+    "no": 3
+   },
+   {
+    "title": "Security Alerts",
+    "cls": "card stg",
+    "id": "",
+    "x": 266,
+    "y": 418,
+    "w": 684,
+    "h": 81,
+    "no": 4
+   },
+   {
+    "title": "Security Incidents",
+    "cls": "card stg",
+    "id": "",
+    "x": 266,
+    "y": 540,
+    "w": 684,
+    "h": 81,
+    "no": 5
+   },
+   {
+    "title": "Response Center",
+    "cls": "card stg",
+    "id": "",
+    "x": 266,
+    "y": 661,
+    "w": 684,
+    "h": 81,
+    "no": 6
+   },
+   {
+    "title": "Verification & Reporting",
+    "cls": "card stg",
+    "id": "",
+    "x": 266,
+    "y": 782,
+    "w": 684,
+    "h": 81,
+    "no": 7
+   },
+   {
+    "title": "Standards Basis per Phase",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 876,
+    "w": 1152,
+    "h": 430,
+    "no": 8
+   }
+  ]
+ },
+ {
+  "no": 3,
+  "key": "events",
+  "title": "Security Events",
+  "group": "Security Flow",
+  "path": "/events/",
+  "image": "03-events.png",
+  "annotated": "03-events-annotated.png",
+  "components": [
+   {
+    "title": "Events stored",
+    "cls": "card kpi chip",
+    "id": "",
+    "x": 266,
+    "y": 176,
+    "w": 279,
+    "h": 88,
+    "no": 1
+   },
+   {
+    "title": "Events per minute",
+    "cls": "card kpi chip",
+    "id": "",
+    "x": 557,
+    "y": 176,
+    "w": 279,
+    "h": 88,
+    "no": 2
+   },
+   {
+    "title": "Events related to the alert",
+    "cls": "card kpi chip",
+    "id": "",
+    "x": 848,
+    "y": 176,
+    "w": 279,
+    "h": 88,
+    "no": 3
+   },
+   {
+    "title": "Event denied (blocklist)",
+    "cls": "card kpi chip",
+    "id": "",
+    "x": 1139,
+    "y": 176,
+    "w": 279,
+    "h": 88,
+    "no": 4
+   },
+   {
+    "title": "Event Rate (per 10 seconds) ",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 276,
+    "w": 684,
+    "h": 305,
+    "no": 5
+   },
+   {
+    "title": "Attack Simulation",
+    "cls": "card",
+    "id": "",
+    "x": 962,
+    "y": 276,
+    "w": 456,
+    "h": 305,
+    "no": 6
+   },
+   {
+    "title": "Stream Security Events",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 592,
+    "w": 1152,
+    "h": 1413,
+    "no": 7
+   }
+  ]
+ },
+ {
+  "no": 4,
+  "key": "engine",
+  "title": "Detection Engine",
+  "group": "Security Flow",
+  "path": "/engine/",
+  "image": "04-engine.png",
+  "annotated": "04-engine-annotated.png",
+  "components": [
+   {
+    "title": "Active rules",
+    "cls": "card kpi chip",
+    "id": "",
+    "x": 266,
+    "y": 176,
+    "w": 279,
+    "h": 88,
+    "no": 1
+   },
+   {
+    "title": "Engine evaluation",
+    "cls": "card kpi chip",
+    "id": "",
+    "x": 557,
+    "y": 176,
+    "w": 279,
+    "h": 88,
+    "no": 2
+   },
+   {
+    "title": "Alerts triggered this session",
+    "cls": "card kpi chip",
+    "id": "",
+    "x": 848,
+    "y": 176,
+    "w": 279,
+    "h": 88,
+    "no": 3
+   },
+   {
+    "title": "Average MTTD",
+    "cls": "card kpi chip",
+    "id": "",
+    "x": 1139,
+    "y": 176,
+    "w": 279,
+    "h": 88,
+    "no": 4
+   },
+   {
+    "title": "Engine Pipeline",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 276,
+    "w": 1152,
+    "h": 132,
+    "no": 5
+   },
+   {
+    "title": "Detection Rules",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 419,
+    "w": 1152,
+    "h": 540,
+    "no": 6
+   },
+   {
+    "title": "R-1001 · Conditions Severity",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 971,
+    "w": 1152,
+    "h": 341,
+    "no": 7
+   }
+  ]
+ },
+ {
+  "no": 5,
+  "key": "alerts",
+  "title": "Security Alerts",
+  "group": "Security Flow",
+  "path": "/alerts/",
+  "image": "05-alerts.png",
+  "annotated": "05-alerts-annotated.png",
+  "components": [
+   {
+    "title": "All alerts",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 176,
+    "w": 1152,
+    "h": 1264,
+    "no": 1
+   }
+  ]
+ },
+ {
+  "no": 6,
+  "key": "cases",
+  "title": "Security Incident",
+  "group": "Security Flow",
+  "path": "/cases/",
+  "image": "06-cases.png",
+  "annotated": "06-cases-annotated.png",
+  "components": [
+   {
+    "title": "Active incidents",
+    "cls": "card kpi chip",
+    "id": "",
+    "x": 266,
+    "y": 176,
+    "w": 279,
+    "h": 88,
+    "no": 1
+   },
+   {
+    "title": "Active Critical",
+    "cls": "card kpi chip",
+    "id": "",
+    "x": 557,
+    "y": 176,
+    "w": 279,
+    "h": 88,
+    "no": 2
+   },
+   {
+    "title": "SLA missed",
+    "cls": "card kpi chip",
+    "id": "",
+    "x": 848,
+    "y": 176,
+    "w": 279,
+    "h": 88,
+    "no": 3
+   },
+   {
+    "title": "MTTA / MTTR",
+    "cls": "card kpi chip",
+    "id": "",
+    "x": 1139,
+    "y": 176,
+    "w": 279,
+    "h": 88,
+    "no": 4
+   },
+   {
+    "title": "Security Incident List ",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 276,
+    "w": 1152,
+    "h": 2610,
+    "no": 5
+   },
+   {
+    "title": "INC-5001",
+    "cls": "card",
+    "id": "idet",
+    "x": 266,
+    "y": 2898,
+    "w": 1152,
+    "h": 309,
+    "no": 6
+   },
+   {
+    "title": "Incident Timeline ",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 3219,
+    "w": 684,
+    "h": 2336,
+    "no": 7
+   },
+   {
+    "title": "Response Checklist (NIST SP 800-61)",
+    "cls": "card",
+    "id": "",
+    "x": 962,
+    "y": 3219,
+    "w": 456,
+    "h": 646,
+    "no": 8
+   },
+   {
+    "title": "Assets, IOC & Impact",
+    "cls": "card",
+    "id": "",
+    "x": 962,
+    "y": 3876,
+    "w": 456,
+    "h": 759,
+    "no": 9
+   },
+   {
+    "title": "Live Feed of All Incidents ",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 5567,
+    "w": 570,
+    "h": 671,
+    "no": 10
+   },
+   {
+    "title": "Audit Trail",
+    "cls": "card",
+    "id": "",
+    "x": 848,
+    "y": 5567,
+    "w": 570,
+    "h": 671,
+    "no": 11
+   }
+  ]
+ },
+ {
+  "no": 7,
+  "key": "resp",
+  "title": "Response Center",
+  "group": "Security Flow",
+  "path": "/resp/",
+  "image": "07-resp.png",
+  "annotated": "07-resp-annotated.png",
+  "components": [
+   {
+    "title": "Awaiting approval",
+    "cls": "card kpi chip",
+    "id": "",
+    "x": 266,
+    "y": 176,
+    "w": 279,
+    "h": 88,
+    "no": 1
+   },
+   {
+    "title": "Actions executed",
+    "cls": "card kpi chip",
+    "id": "",
+    "x": 557,
+    "y": 176,
+    "w": 279,
+    "h": 88,
+    "no": 2
+   },
+   {
+    "title": "Verified",
+    "cls": "card kpi chip",
+    "id": "",
+    "x": 848,
+    "y": 176,
+    "w": 279,
+    "h": 88,
+    "no": 3
+   },
+   {
+    "title": "Verification failed",
+    "cls": "card kpi chip",
+    "id": "",
+    "x": 1139,
+    "y": 176,
+    "w": 279,
+    "h": 88,
+    "no": 4
+   },
+   {
+    "title": "Response Policy",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 276,
+    "w": 570,
+    "h": 187,
+    "no": 5
+   },
+   {
+    "title": "Your Role",
+    "cls": "card",
+    "id": "",
+    "x": 848,
+    "y": 276,
+    "w": 570,
+    "h": 187,
+    "no": 6
+   },
+   {
+    "title": "Response Action List",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 475,
+    "w": 1152,
+    "h": 2418,
+    "no": 7
+   }
+  ]
+ },
+ {
+  "no": 8,
+  "key": "verify",
+  "title": "Verification & Reporting",
+  "group": "Security Flow",
+  "path": "/verify/",
+  "image": "08-verify.png",
+  "annotated": "08-verify-annotated.png",
+  "components": [
+   {
+    "title": "Awaiting verification",
+    "cls": "card kpi chip",
+    "id": "",
+    "x": 266,
+    "y": 176,
+    "w": 279,
+    "h": 88,
+    "no": 1
+   },
+   {
+    "title": "Verified",
+    "cls": "card kpi chip",
+    "id": "",
+    "x": 557,
+    "y": 176,
+    "w": 279,
+    "h": 88,
+    "no": 2
+   },
+   {
+    "title": "Verification failed",
+    "cls": "card kpi chip",
+    "id": "",
+    "x": 848,
+    "y": 176,
+    "w": 279,
+    "h": 88,
+    "no": 3
+   },
+   {
+    "title": "Success rate",
+    "cls": "card kpi chip",
+    "id": "",
+    "x": 1139,
+    "y": 176,
+    "w": 279,
+    "h": 88,
+    "no": 4
+   },
+   {
+    "title": "Response Action Verification",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 276,
+    "w": 1152,
+    "h": 1082,
+    "no": 5
+   },
+   {
+    "title": "Closure & Recovery Readiness",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 1370,
+    "w": 1152,
+    "h": 2637,
+    "no": 6
+   },
+   {
+    "title": "Reporting KPIs",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 4019,
+    "w": 1152,
+    "h": 144,
+    "no": 7
+   },
+   {
+    "title": "Incident Report",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 4175,
+    "w": 1152,
+    "h": 113,
+    "no": 8
+   }
+  ]
+ },
+ {
+  "no": 9,
+  "key": "threat",
+  "title": "Threat Incident",
+  "group": "Security Flow",
+  "path": "/threat/",
+  "image": "09-threat.png",
+  "annotated": "09-threat-annotated.png",
+  "components": [
+   {
+    "title": "Severity & Incident Policy",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 176,
+    "w": 1152,
+    "h": 286,
+    "no": 1
+   },
+   {
+    "title": "Priority Attack Methods",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 474,
+    "w": 1152,
+    "h": 559,
+    "no": 2
+   },
+   {
+    "title": "1. Brute Force & Password Attacks",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 1045,
+    "w": 684,
+    "h": 472,
+    "no": 3
+   },
+   {
+    "title": "Standards Mapping",
+    "cls": "card",
+    "id": "",
+    "x": 962,
+    "y": 1045,
+    "w": 456,
+    "h": 472,
+    "no": 4
+   }
+  ]
+ },
+ {
+  "no": 10,
+  "key": "iam",
+  "title": "IAM & MFA",
+  "group": "Core Features",
+  "path": "/iam/",
+  "image": "10-iam.png",
+  "annotated": "10-iam-annotated.png",
+  "components": [
+   {
+    "title": "MFA coverage (APSOVIA accounts)",
+    "cls": "card kpi chip",
+    "id": "",
+    "x": 266,
+    "y": 176,
+    "w": 279,
+    "h": 88,
+    "no": 1
+   },
+   {
+    "title": "Excess rights (directory, simulated)",
+    "cls": "card kpi chip",
+    "id": "",
+    "x": 557,
+    "y": 176,
+    "w": 279,
+    "h": 88,
+    "no": 2
+   },
+   {
+    "title": "Admin accounts",
+    "cls": "card kpi chip",
+    "id": "",
+    "x": 848,
+    "y": 176,
+    "w": 279,
+    "h": 88,
+    "no": 3
+   },
+   {
+    "title": "Signed-in sessions",
+    "cls": "card kpi chip",
+    "id": "",
+    "x": 1139,
+    "y": 176,
+    "w": 279,
+    "h": 88,
+    "no": 4
+   },
+   {
+    "title": "APSOVIA Accounts",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 276,
+    "w": 1152,
+    "h": 451,
+    "no": 5
+   },
+   {
+    "title": "Zero Trust Policy",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 739,
+    "w": 570,
+    "h": 438,
+    "no": 6
+   },
+   {
+    "title": "Access Decision Test",
+    "cls": "card",
+    "id": "",
+    "x": 848,
+    "y": 739,
+    "w": 570,
+    "h": 438,
+    "no": 7
+   },
+   {
+    "title": "Organization Directory (simulated until directory integration)",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 1189,
+    "w": 1152,
+    "h": 464,
+    "no": 8
+   },
+   {
+    "title": "Role Matrix (RBAC)",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 1665,
+    "w": 1152,
+    "h": 322,
+    "no": 9
+   },
+   {
+    "title": "Signed-in Sessions",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 1999,
+    "w": 1152,
+    "h": 190,
+    "no": 10
+   }
+  ]
+ },
+ {
+  "no": 11,
+  "key": "fw",
+  "title": "Firewall & IPS",
+  "group": "Core Features",
+  "path": "/fw/",
+  "image": "11-fw.png",
+  "annotated": "11-fw-annotated.png",
+  "components": [
+   {
+    "title": "Active rules",
+    "cls": "card kpi chip",
+    "id": "",
+    "x": 266,
+    "y": 176,
+    "w": 279,
+    "h": 88,
+    "no": 1
+   },
+   {
+    "title": "Connections denied",
+    "cls": "card kpi chip",
+    "id": "",
+    "x": 557,
+    "y": 176,
+    "w": 279,
+    "h": 88,
+    "no": 2
+   },
+   {
+    "title": "Attacks prevented by IPS",
+    "cls": "card kpi chip",
+    "id": "",
+    "x": 848,
+    "y": 176,
+    "w": 279,
+    "h": 88,
+    "no": 3
+   },
+   {
+    "title": "DDoS Status",
+    "cls": "card kpi chip",
+    "id": "",
+    "x": 1139,
+    "y": 176,
+    "w": 279,
+    "h": 88,
+    "no": 4
+   },
+   {
+    "title": "DDoS Protection",
+    "cls": "card ddb on",
+    "id": "",
+    "x": 266,
+    "y": 276,
+    "w": 570,
+    "h": 288,
+    "no": 5
+   },
+   {
+    "title": "24-Hour Traffic (Mbps)",
+    "cls": "card",
+    "id": "",
+    "x": 848,
+    "y": 276,
+    "w": 570,
+    "h": 288,
+    "no": 6
+   },
+   {
+    "title": "Firewall Rules",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 575,
+    "w": 1152,
+    "h": 3486,
+    "no": 7
+   },
+   {
+    "title": "Signature IPS",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 4073,
+    "w": 1152,
+    "h": 444,
+    "no": 8
+   }
+  ]
+ },
+ {
+  "no": 12,
+  "key": "dlp",
+  "title": "Encryption & DLP",
+  "group": "Core Features",
+  "path": "/dlp/",
+  "image": "12-dlp.png",
+  "annotated": "12-dlp-annotated.png",
+  "components": [
+   {
+    "title": "Data at rest encrypted",
+    "cls": "card kpi chip",
+    "id": "",
+    "x": 266,
+    "y": 176,
+    "w": 279,
+    "h": 88,
+    "no": 1
+   },
+   {
+    "title": "Keys due for rotation",
+    "cls": "card kpi chip",
+    "id": "",
+    "x": 557,
+    "y": 176,
+    "w": 279,
+    "h": 88,
+    "no": 2
+   },
+   {
+    "title": "Leaks blocked",
+    "cls": "card kpi chip",
+    "id": "",
+    "x": 848,
+    "y": 176,
+    "w": 279,
+    "h": 88,
+    "no": 3
+   },
+   {
+    "title": "Active DLP policies",
+    "cls": "card kpi chip",
+    "id": "",
+    "x": 1139,
+    "y": 176,
+    "w": 279,
+    "h": 88,
+    "no": 4
+   },
+   {
+    "title": "Encryption & Key Inventory",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 276,
+    "w": 1152,
+    "h": 364,
+    "no": 5
+   },
+   {
+    "title": "DLP Policies",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 652,
+    "w": 1152,
+    "h": 320,
+    "no": 6
+   },
+   {
+    "title": "DLP Scanner Test",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 984,
+    "w": 1152,
+    "h": 296,
+    "no": 7
+   },
+   {
+    "title": "Latest DLP Incidents",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 1292,
+    "w": 1152,
+    "h": 252,
+    "no": 8
+   }
+  ]
+ },
+ {
+  "no": 13,
+  "key": "siem",
+  "title": "SIEM",
+  "group": "Core Features",
+  "path": "/siem/",
+  "image": "13-siem.png",
+  "annotated": "13-siem-annotated.png",
+  "components": [
+   {
+    "title": "Active log sources",
+    "cls": "card kpi chip",
+    "id": "",
+    "x": 266,
+    "y": 176,
+    "w": 279,
+    "h": 88,
+    "no": 1
+   },
+   {
+    "title": "Events per second (EPS)",
+    "cls": "card kpi chip",
+    "id": "",
+    "x": 557,
+    "y": 176,
+    "w": 279,
+    "h": 88,
+    "no": 2
+   },
+   {
+    "title": "Logs parsed successfully",
+    "cls": "card kpi chip",
+    "id": "",
+    "x": 848,
+    "y": 176,
+    "w": 279,
+    "h": 88,
+    "no": 3
+   },
+   {
+    "title": "Correlation detected",
+    "cls": "card kpi chip",
+    "id": "",
+    "x": 1139,
+    "y": 176,
+    "w": 279,
+    "h": 88,
+    "no": 4
+   },
+   {
+    "title": "Log Throughput (EPS)",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 276,
+    "w": 684,
+    "h": 387,
+    "no": 5
+   },
+   {
+    "title": "Log Sources",
+    "cls": "card",
+    "id": "",
+    "x": 962,
+    "y": 276,
+    "w": 456,
+    "h": 387,
+    "no": 6
+   },
+   {
+    "title": "Cross-Source Correlation",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 675,
+    "w": 1152,
+    "h": 127,
+    "no": 7
+   },
+   {
+    "title": "Log Explorer",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 814,
+    "w": 1152,
+    "h": 1139,
+    "no": 8
+   }
+  ]
+ },
+ {
+  "no": 14,
+  "key": "vuln",
+  "title": "Vulnerability Scan",
+  "group": "Core Features",
+  "path": "/vuln/",
+  "image": "14-vuln.png",
+  "annotated": "14-vuln-annotated.png",
+  "components": [
+   {
+    "title": "Scheduled Vulnerability Scan",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 176,
+    "w": 1152,
+    "h": 352,
+    "no": 1
+   },
+   {
+    "title": "Open vulnerabilities",
+    "cls": "card kpi chip",
+    "id": "",
+    "x": 266,
+    "y": 540,
+    "w": 279,
+    "h": 88,
+    "no": 2
+   },
+   {
+    "title": "Open CVSS ≥ 9.0",
+    "cls": "card kpi chip",
+    "id": "",
+    "x": 557,
+    "y": 540,
+    "w": 279,
+    "h": 88,
+    "no": 3
+   },
+   {
+    "title": "Actively exploited (KEV)",
+    "cls": "card kpi chip",
+    "id": "",
+    "x": 848,
+    "y": 540,
+    "w": 279,
+    "h": 88,
+    "no": 4
+   },
+   {
+    "title": "Patch coverage",
+    "cls": "card kpi chip",
+    "id": "",
+    "x": 1139,
+    "y": 540,
+    "w": 279,
+    "h": 88,
+    "no": 5
+   },
+   {
+    "title": "Vulnerability Management",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 640,
+    "w": 1152,
+    "h": 643,
+    "no": 6
+   }
+  ]
+ },
+ {
+  "no": 15,
+  "key": "intel",
+  "title": "Threat Intel",
+  "group": "Intelligence & Governance",
+  "path": "/intel/",
+  "image": "15-intel.png",
+  "annotated": "15-intel-annotated.png",
+  "components": [
+   {
+    "title": "IOC Reputation Check",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 176,
+    "w": 570,
+    "h": 7019,
+    "no": 1
+   },
+   {
+    "title": "Blocklist Firewall (114)",
+    "cls": "card",
+    "id": "",
+    "x": 848,
+    "y": 176,
+    "w": 570,
+    "h": 7019,
+    "no": 2
+   },
+   {
+    "title": "Latest IOC Feed (simulated)",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 7207,
+    "w": 1152,
+    "h": 370,
+    "no": 3
+   }
+  ]
+ },
+ {
+  "no": 16,
+  "key": "risk",
+  "title": "Risk",
+  "group": "Intelligence & Governance",
+  "path": "/risk/",
+  "image": "16-risk.png",
+  "annotated": "16-risk-annotated.png",
+  "components": [
+   {
+    "title": "5×5 Risk Matrix",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 176,
+    "w": 684,
+    "h": 394,
+    "no": 1
+   },
+   {
+    "title": "Summary",
+    "cls": "card",
+    "id": "",
+    "x": 962,
+    "y": 176,
+    "w": 456,
+    "h": 394,
+    "no": 2
+   },
+   {
+    "title": "Risk Register",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 581,
+    "w": 1152,
+    "h": 468,
+    "no": 3
+   }
+  ]
+ },
+ {
+  "no": 17,
+  "key": "mitre",
+  "title": "MITRE ATT&CK",
+  "group": "Intelligence & Governance",
+  "path": "/mitre/",
+  "image": "17-mitre.png",
+  "annotated": "17-mitre-annotated.png",
+  "components": [
+   {
+    "title": "MITRE ATT&CK tactic matrix (Enterprise) — number of detected alerts",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 176,
+    "w": 1152,
+    "h": 387,
+    "no": 1
+   }
+  ]
+ },
+ {
+  "no": 18,
+  "key": "std0",
+  "title": "Standards · ISO/IEC 27001:2022",
+  "group": "Intelligence & Governance",
+  "path": "/std/0/",
+  "image": "18-std0.png",
+  "annotated": "18-std0-annotated.png",
+  "components": [
+   {
+    "title": "ISO/IEC 27001:2022 (Annex A) — 75%",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 176,
+    "w": 1152,
+    "h": 417,
+    "no": 1
+   },
+   {
+    "title": "Live Evidence from the Security Flow",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 605,
+    "w": 1152,
+    "h": 398,
+    "no": 2
+   }
+  ]
+ },
+ {
+  "no": 19,
+  "key": "std1",
+  "title": "Standards · NIST CSF 2.0",
+  "group": "Intelligence & Governance",
+  "path": "/std/1/",
+  "image": "19-std1.png",
+  "annotated": "19-std1-annotated.png",
+  "components": [
+   {
+    "title": "NIST CSF 2.0 — 75%",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 176,
+    "w": 1152,
+    "h": 267,
+    "no": 1
+   },
+   {
+    "title": "Live Evidence from the Security Flow",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 455,
+    "w": 1152,
+    "h": 322,
+    "no": 2
+   }
+  ]
+ },
+ {
+  "no": 20,
+  "key": "std2",
+  "title": "Standards · CIS Controls v8",
+  "group": "Intelligence & Governance",
+  "path": "/std/2/",
+  "image": "20-std2.png",
+  "annotated": "20-std2-annotated.png",
+  "components": [
+   {
+    "title": "CIS Controls v8 — 75%",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 176,
+    "w": 1152,
+    "h": 367,
+    "no": 1
+   },
+   {
+    "title": "Live Evidence from the Security Flow",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 555,
+    "w": 1152,
+    "h": 284,
+    "no": 2
+   }
+  ]
+ },
+ {
+  "no": 21,
+  "key": "std3",
+  "title": "Standards · OWASP Top 10",
+  "group": "Intelligence & Governance",
+  "path": "/std/3/",
+  "image": "21-std3.png",
+  "annotated": "21-std3-annotated.png",
+  "components": [
+   {
+    "title": "OWASP Top 10 (2021) — 55%",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 176,
+    "w": 1152,
+    "h": 367,
+    "no": 1
+   },
+   {
+    "title": "Live Evidence from the Security Flow",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 555,
+    "w": 1152,
+    "h": 246,
+    "no": 2
+   }
+  ]
+ },
+ {
+  "no": 22,
+  "key": "ir",
+  "title": "Incident Playbook",
+  "group": "Intelligence & Governance",
+  "path": "/ir/",
+  "image": "22-ir.png",
+  "annotated": "22-ir-annotated.png",
+  "components": [
+   {
+    "title": "1. Preparation",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 206,
+    "w": 376,
+    "h": 171,
+    "no": 1
+   },
+   {
+    "title": "2. Detection & Analysis",
+    "cls": "card",
+    "id": "",
+    "x": 654,
+    "y": 206,
+    "w": 376,
+    "h": 171,
+    "no": 2
+   },
+   {
+    "title": "3. Containment, Eradication & Recovery",
+    "cls": "card",
+    "id": "",
+    "x": 1042,
+    "y": 206,
+    "w": 376,
+    "h": 171,
+    "no": 3
+   },
+   {
+    "title": "4. Post-Incident Activity",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 389,
+    "w": 376,
+    "h": 171,
+    "no": 4
+   }
+  ]
+ },
+ {
+  "no": 23,
+  "key": "audit",
+  "title": "Audit Log",
+  "group": "Intelligence & Governance",
+  "path": "/audit/",
+  "image": "23-audit.png",
+  "annotated": "23-audit-annotated.png",
+  "components": [
+   {
+    "title": "Audit Log",
+    "cls": "card",
+    "id": "",
+    "x": 266,
+    "y": 176,
+    "w": 1152,
+    "h": 2277,
+    "no": 1
+   }
+  ]
+ }
+]

@@ -1,0 +1,1028 @@
+[
+ {
+  "no": 1,
+  "key": "dashboard",
+  "title": "Dashboard",
+  "path": "/",
+  "status": 200,
+  "server_error": false,
+  "js_errors": [],
+  "cards": [
+   {
+    "title": "Blocked Attacks",
+    "text": "Blocked Attacks i 0 — 0 today 7 days ›",
+    "hasEmptyText": true,
+    "h": 185
+   },
+   {
+    "title": "Malware Detected",
+    "text": "Malware Detected i 0 — 0 today 7 days ›",
+    "hasEmptyText": true,
+    "h": 185
+   },
+   {
+    "title": "Vulnerabilities Found",
+    "text": "Vulnerabilities Found i 0 — 0 today open now ›",
+    "hasEmptyText": true,
+    "h": 185
+   },
+   {
+    "title": "Suspicious Logins",
+    "text": "Suspicious Logins i 0 — 0 today 7 days ›",
+    "hasEmptyText": true,
+    "h": 185
+   },
+   {
+    "title": "Attacks Over Time",
+    "text": "Attacks Over Time Click a bar for details · each bar = 4 hours 0 1 2 3 4 23/11 24/11 25/11 26/11 27/11 28/11 29/11 SQL Injection XSS DDoS Trend",
+    "hasEmptyText": true,
+    "h": 368
+   },
+   {
+    "title": "Total Security Events",
+    "text": "Total Security Events All events in the last 7 days, blocked and not blocked · click to open them 0 Events Blocked 0 0% › Not blocked 0 0% › 0 today No events i",
+    "hasEmptyText": true,
+    "h": 368
+   },
+   {
+    "title": "Live Attack Map",
+    "text": "Live Attack Map Top 5 source countries toward the Data Center, last 7 days · click a country No attacks from outside Indonesia in the last 7 days Data Center",
+    "hasEmptyText": true,
+    "h": 375
+   },
+   {
+    "title": "Top Threat Sources",
+    "text": "Top Threat Sources Share of events from outside Indonesia · last 7 days · click a country No external sources yet.",
+    "hasEmptyText": true,
+    "h": 375
+   },
+   {
+    "title": "Threat Overview",
+    "text": "Threat Overview Alerts in the last 24 hours · click a point for the hourly breakdown 0 No alerts in the last 48 hours 0 1 2 3 4 11:00 15:00 19:00 23:00 3:00 7:0",
+    "hasEmptyText": true,
+    "h": 278
+   },
+   {
+    "title": "Top Alerts",
+    "text": "Top Alerts No data yet. View more ›",
+    "hasEmptyText": true,
+    "h": 278
+   },
+   {
+    "title": "Threat Severity",
+    "text": "Threat Severity Alerts in the last 24 hours · click a level to open them 0 Total Critical 0 0% › High 0 0% › Medium 0 0% › Low 0 0% ›",
+    "hasEmptyText": true,
+    "h": 278
+   },
+   {
+    "title": "Active Vulnerabilities",
+    "text": "Active Vulnerabilities 0 1 2 3 4 24/11 25/11 26/11 27/11 28/11 29/11 30/11 High Medium Low 0 High 0 Medium 0 Low",
+    "hasEmptyText": true,
+    "h": 359
+   },
+   {
+    "title": "Latest Attack & Incident Log",
+    "text": "Latest Attack & Incident Log Time Type Severity No data yet. View more ›",
+    "hasEmptyText": true,
+    "h": 359
+   }
+  ],
+  "image": "empty/01-dashboard.png"
+ },
+ {
+  "no": 2,
+  "key": "flow",
+  "title": "Security Flow",
+  "path": "/flow/",
+  "status": 200,
+  "server_error": false,
+  "js_errors": [],
+  "cards": [
+   {
+    "title": "0",
+    "text": "1 Security Events Logs arrive from connected devices 0 0 events/min · 0 new events this session",
+    "hasEmptyText": true,
+    "h": 81
+   },
+   {
+    "title": "10/10 rule",
+    "text": "2 Smart Detection Engine Analysis using detection rules 10/10 rule 0 evaluations · 0 alerts triggered",
+    "hasEmptyText": true,
+    "h": 81
+   },
+   {
+    "title": "0",
+    "text": "3 Security Alerts Alert + rule ID + MITRE context 0 0 High/Critical · MTTD —",
+    "hasEmptyText": true,
+    "h": 81
+   },
+   {
+    "title": "0",
+    "text": "4 Security Incidents Investigation and incident handling 0 0 SLA missed · 0 created automatically",
+    "hasEmptyText": true,
+    "h": 81
+   },
+   {
+    "title": "0",
+    "text": "5 Response Center Recommendations, approvals, and actions 0 awaiting approval · 0 executed",
+    "hasEmptyText": true,
+    "h": 81
+   },
+   {
+    "title": "0",
+    "text": "6 Verification & Reporting Verification, recovery, and reporting 0 verified · 0 failed · 0 final report",
+    "hasEmptyText": true,
+    "h": 81
+   },
+   {
+    "title": "Latest End-to-End Trail",
+    "text": "Latest End-to-End Trail One incident followed from event to verification. No incident has gone through the flow yet. The trail appears once an event becomes an ",
+    "hasEmptyText": true,
+    "h": 145
+   },
+   {
+    "title": "Standards Basis per Phase",
+    "text": "Standards Basis per Phase Phase ISO 27001 NIST CSF 2.0 CIS v8 OWASP MITRE Security Events A.8.15 Logging · A.8.17 Clock synchronization DE.CM Continuous Monitor",
+    "hasEmptyText": true,
+    "h": 430
+   }
+  ],
+  "image": "empty/02-flow.png"
+ },
+ {
+  "no": 3,
+  "key": "events",
+  "title": "Security Events",
+  "path": "/events/",
+  "status": 200,
+  "server_error": false,
+  "js_errors": [],
+  "cards": [
+   {
+    "title": "0",
+    "text": "0 Events stored",
+    "hasEmptyText": true,
+    "h": 88
+   },
+   {
+    "title": "0",
+    "text": "0 Events per minute",
+    "hasEmptyText": true,
+    "h": 88
+   },
+   {
+    "title": "0",
+    "text": "0 Events related to the alert",
+    "hasEmptyText": true,
+    "h": 88
+   },
+   {
+    "title": "0",
+    "text": "0 Event denied (blocklist)",
+    "hasEmptyText": true,
+    "h": 88
+   },
+   {
+    "title": "Event Rate (per 10 seconds) ",
+    "text": "Event Rate (per 10 seconds) Live 0 1 2 3 4 -290s -230s -170s -110s -50s",
+    "hasEmptyText": true,
+    "h": 305
+   },
+   {
+    "title": "Log Sources",
+    "text": "Log Sources Source: no events received yet",
+    "hasEmptyText": true,
+    "h": 305
+   },
+   {
+    "title": "Stream Security Events",
+    "text": "Stream Security Events All categories Blocked attacks Malware Suspicious logins Web & DDoS attacks Blocked & not blocked Blocked Not blocked All countries All s",
+    "hasEmptyText": true,
+    "h": 216
+   }
+  ],
+  "image": "empty/03-events.png"
+ },
+ {
+  "no": 4,
+  "key": "engine",
+  "title": "Detection Engine",
+  "path": "/engine/",
+  "status": 200,
+  "server_error": false,
+  "js_errors": [],
+  "cards": [
+   {
+    "title": "10/10",
+    "text": "10/10 Active rules",
+    "hasEmptyText": true,
+    "h": 88
+   },
+   {
+    "title": "0",
+    "text": "0 Engine evaluation",
+    "hasEmptyText": true,
+    "h": 88
+   },
+   {
+    "title": "0",
+    "text": "0 Alerts triggered this session",
+    "hasEmptyText": true,
+    "h": 88
+   },
+   {
+    "title": "—",
+    "text": "— Average MTTD",
+    "hasEmptyText": false,
+    "h": 88
+   },
+   {
+    "title": "Engine Pipeline",
+    "text": "Engine Pipeline Ingest log › Normalization › Correlation per window › Scoring severity › Dedup & upgrade › Alert + MITRE Every second the engine evaluates event",
+    "hasEmptyText": true,
+    "h": 132
+   },
+   {
+    "title": "Detection Rules",
+    "text": "Detection Rules Rule Attack method MITRE Window Triggering events Hit False positives Last Active R-1001 Brute Force & Password Attacks T1110 10 min login_faile",
+    "hasEmptyText": true,
+    "h": 612
+   },
+   {
+    "title": "R-1001 · Conditions Severity",
+    "text": "R-1001 · Conditions Severity Brute Force & Password Attacks (T1110 Brute Force) · tactics Credential Access Severity Conditions Low ≥ 3 failed logins in 10 minu",
+    "hasEmptyText": true,
+    "h": 341
+   }
+  ],
+  "image": "empty/04-engine.png"
+ },
+ {
+  "no": 5,
+  "key": "alerts",
+  "title": "Security Alerts",
+  "path": "/alerts/",
+  "status": 200,
+  "server_error": false,
+  "js_errors": [],
+  "cards": [
+   {
+    "title": "All alerts",
+    "text": "All alerts All severities Critical High Medium Low All tactics All statuses New Investigation Containment Resolved False positive 0 of 0 alerts · click a row fo",
+    "hasEmptyText": true,
+    "h": 216
+   }
+  ],
+  "image": "empty/05-alerts.png"
+ },
+ {
+  "no": 6,
+  "key": "cases",
+  "title": "Security Incident",
+  "path": "/cases/",
+  "status": 200,
+  "server_error": false,
+  "js_errors": [],
+  "cards": [
+   {
+    "title": "0",
+    "text": "0 Active incidents",
+    "hasEmptyText": true,
+    "h": 88
+   },
+   {
+    "title": "0",
+    "text": "0 Active Critical",
+    "hasEmptyText": true,
+    "h": 88
+   },
+   {
+    "title": "0",
+    "text": "0 SLA missed",
+    "hasEmptyText": true,
+    "h": 88
+   },
+   {
+    "title": "— / —",
+    "text": "— / — MTTA / MTTR",
+    "hasEmptyText": false,
+    "h": 88
+   },
+   {
+    "title": "Security Incident List ",
+    "text": "Security Incident List Real-time Active incidents All Resolved Critical High Medium Low Create incident ID Incident Severity Phase Response SLA Resolution SLA A",
+    "hasEmptyText": false,
+    "h": 191
+   },
+   {
+    "title": "Live Feed of All Incidents ",
+    "text": "Live Feed of All Incidents Live No data yet.",
+    "hasEmptyText": true,
+    "h": 280
+   },
+   {
+    "title": "Audit Trail",
+    "text": "Audit Trail Who did what, from where (ISO 27001 A.8.15, CIS 8). Append-only: entries cannot be edited or deleted. Sign-in: emptycheck from 127.0.0.1 emptycheck ",
+    "hasEmptyText": true,
+    "h": 280
+   }
+  ],
+  "image": "empty/06-cases.png"
+ },
+ {
+  "no": 7,
+  "key": "resp",
+  "title": "Response Center",
+  "path": "/resp/",
+  "status": 200,
+  "server_error": false,
+  "js_errors": [],
+  "cards": [
+   {
+    "title": "0",
+    "text": "0 Awaiting approval",
+    "hasEmptyText": true,
+    "h": 88
+   },
+   {
+    "title": "0",
+    "text": "0 Actions executed",
+    "hasEmptyText": true,
+    "h": 88
+   },
+   {
+    "title": "0",
+    "text": "0 Verified",
+    "hasEmptyText": true,
+    "h": 88
+   },
+   {
+    "title": "0",
+    "text": "0 Verification failed",
+    "hasEmptyText": true,
+    "h": 88
+   },
+   {
+    "title": "Response Policy",
+    "text": "Response Policy Auto-execute low-risk actions Runs automatically after a waiting period of 8 s; can be cancelled Approval for Medium/High risk Isolation, accoun",
+    "hasEmptyText": false,
+    "h": 187
+   },
+   {
+    "title": "Your Role",
+    "text": "Your Role SOC Lead You can approve or reject Medium/High risk actions.",
+    "hasEmptyText": false,
+    "h": 187
+   },
+   {
+    "title": "Response Action List",
+    "text": "Response Action List Not connected to real devices yet: this records the action in APSOVIA only. Apply it on the firewall, EDR or directory as well. ID Incident",
+    "hasEmptyText": true,
+    "h": 171
+   },
+   {
+    "title": "Automation safety",
+    "text": "Automation safety Observation mode Detection, alerts, incidents and proposals keep working, but nothing runs automatically and device commands are held. Use it ",
+    "hasEmptyText": true,
+    "h": 297
+   },
+   {
+    "title": "Device commands",
+    "text": "Device commands Every block, isolation and account action creates a command for the device that must carry it out. Without a connector it stays Recorded in APSO",
+    "hasEmptyText": true,
+    "h": 185
+   }
+  ],
+  "image": "empty/07-resp.png"
+ },
+ {
+  "no": 8,
+  "key": "verify",
+  "title": "Verification & Reporting",
+  "path": "/verify/",
+  "status": 200,
+  "server_error": false,
+  "js_errors": [],
+  "cards": [
+   {
+    "title": "0",
+    "text": "0 Awaiting verification",
+    "hasEmptyText": true,
+    "h": 88
+   },
+   {
+    "title": "0",
+    "text": "0 Verified",
+    "hasEmptyText": true,
+    "h": 88
+   },
+   {
+    "title": "0",
+    "text": "0 Verification failed",
+    "hasEmptyText": true,
+    "h": 88
+   },
+   {
+    "title": "—",
+    "text": "— Success rate",
+    "hasEmptyText": false,
+    "h": 88
+   },
+   {
+    "title": "Response Action Verification",
+    "text": "Response Action Verification After an action is executed, the system checks for 25 seconds whether follow-up activity from the same entity still exists. ID Acti",
+    "hasEmptyText": true,
+    "h": 167
+   },
+   {
+    "title": "Closure & Recovery Readiness",
+    "text": "Closure & Recovery Readiness Incident Phase Verified actions Recovery PIR Ready to close No data yet.",
+    "hasEmptyText": true,
+    "h": 135
+   },
+   {
+    "title": "Reporting KPIs",
+    "text": "Reporting KPIs MTTD (event → alert) — MTTA (ack) — MTTR (resolved) — Detected method coverage 0/10",
+    "hasEmptyText": false,
+    "h": 144
+   },
+   {
+    "title": "Incident Report",
+    "text": "Incident Report Generate report",
+    "hasEmptyText": false,
+    "h": 113
+   }
+  ],
+  "image": "empty/08-verify.png"
+ },
+ {
+  "no": 9,
+  "key": "threat",
+  "title": "Threat Incident",
+  "path": "/threat/",
+  "status": 200,
+  "server_error": false,
+  "js_errors": [],
+  "cards": [
+   {
+    "title": "Severity & Incident Policy",
+    "text": "Severity & Incident Policy Severity is calculated by the engine from the tiered conditions of each attack method. Incident thresholds follow CIS 17.9 and SLA fo",
+    "hasEmptyText": true,
+    "h": 286
+   },
+   {
+    "title": "Priority Attack Methods",
+    "text": "Priority Attack Methods Click a row to see severity conditions . Priority Attack method Related CEH topics MITRE ATT&CK Rule Alert Highest 1 Brute Force & Passw",
+    "hasEmptyText": true,
+    "h": 554
+   },
+   {
+    "title": "1. Brute Force & Password Attacks",
+    "text": "1. Brute Force & Password Attacks T1110 Brute Force · tactics Credential Access · rule R-1001 · event login_failed, login_success · window 10 min Severity Condi",
+    "hasEmptyText": true,
+    "h": 472
+   },
+   {
+    "title": "Standards Mapping",
+    "text": "Standards Mapping MITRE ATT&CK T1110 Brute Force OWASP Top 10 A07 Identification & Authentication Failures ISO 27001:2022 Annex A.8.5 Secure authentication NIST",
+    "hasEmptyText": true,
+    "h": 472
+   }
+  ],
+  "image": "empty/09-threat.png"
+ },
+ {
+  "no": 10,
+  "key": "iam",
+  "title": "IAM & MFA",
+  "path": "/iam/",
+  "status": 200,
+  "server_error": false,
+  "js_errors": [],
+  "cards": [
+   {
+    "title": "0%",
+    "text": "0% MFA coverage (APSOVIA accounts)",
+    "hasEmptyText": false,
+    "h": 88
+   },
+   {
+    "title": "0",
+    "text": "0 Excess rights (directory)",
+    "hasEmptyText": true,
+    "h": 88
+   },
+   {
+    "title": "1",
+    "text": "1 Admin accounts",
+    "hasEmptyText": false,
+    "h": 88
+   },
+   {
+    "title": "2",
+    "text": "2 Signed-in sessions",
+    "hasEmptyText": false,
+    "h": 88
+   },
+   {
+    "title": "APSOVIA Accounts",
+    "text": "APSOVIA Accounts People who can sign in to this console. Changes take effect immediately: suspending an account or resetting its password signs it out everywher",
+    "hasEmptyText": true,
+    "h": 243
+   },
+   {
+    "title": "Zero Trust Policy",
+    "text": "Zero Trust Policy Verify explicitly, least privilege, assume breach. Aligned with ISO 27001 A.5.15 and A.8.5, NIST PR.AA, CIS 5 and 6. The two MFA policies are ",
+    "hasEmptyText": false,
+    "h": 438
+   },
+   {
+    "title": "Access Decision Test",
+    "text": "Access Decision Test Simulate an access request: the system evaluates identity, privileges, MFA, device, and location. No users in the directory SIEM Alert Fire",
+    "hasEmptyText": true,
+    "h": 438
+   },
+   {
+    "title": "Organization Directory",
+    "text": "Organization Directory Not connected to real devices yet: this records the action in APSOVIA only. Apply it on the directory (AD/Entra ID) as well. User Role MF",
+    "hasEmptyText": true,
+    "h": 171
+   },
+   {
+    "title": "Role Matrix (RBAC)",
+    "text": "Role Matrix (RBAC) RW = read/write, R = read, — = no access. Audit is read-only (separation of duties). Role SIEM Alert Firewall DLP Vuln IAM Audit Admin RW RW ",
+    "hasEmptyText": true,
+    "h": 322
+   },
+   {
+    "title": "Signed-in Sessions",
+    "text": "Signed-in Sessions Account Device IP Last active MFA emptycheck Chrome on macOS 127.0.0.1 0 minutes ago — This device emptycheck Chrome on macOS 127.0.0.1 1 min",
+    "hasEmptyText": true,
+    "h": 190
+   }
+  ],
+  "image": "empty/10-iam.png"
+ },
+ {
+  "no": 11,
+  "key": "fw",
+  "title": "Firewall & IPS",
+  "path": "/fw/",
+  "status": 200,
+  "server_error": false,
+  "js_errors": [],
+  "cards": [
+   {
+    "title": "0/0",
+    "text": "0/0 Active rules",
+    "hasEmptyText": true,
+    "h": 88
+   },
+   {
+    "title": "0",
+    "text": "0 Connections denied",
+    "hasEmptyText": true,
+    "h": 88
+   },
+   {
+    "title": "0",
+    "text": "0 Attacks prevented by IPS",
+    "hasEmptyText": true,
+    "h": 88
+   },
+   {
+    "title": "Normal",
+    "text": "Normal DDoS Status",
+    "hasEmptyText": false,
+    "h": 88
+   },
+   {
+    "title": "DDoS Protection",
+    "text": "DDoS Protection No attacks detected. Traffic is monitored continuously and attacks are mitigated before reaching core systems.",
+    "hasEmptyText": true,
+    "h": 127
+   },
+   {
+    "title": "Firewall Activity (events per hour, 24 h)",
+    "text": "Firewall Activity (events per hour, 24 h) No firewall, IPS or WAF events in the last 24 hours. Bandwidth (Mbps) needs a NetFlow/SNMP feed, which is not connecte",
+    "hasEmptyText": true,
+    "h": 127
+   },
+   {
+    "title": "Firewall Rules",
+    "text": "Firewall Rules Not connected to real devices yet: this records the action in APSOVIA only. Apply it on the firewall as well. Rule Source → Destination Port Acti",
+    "hasEmptyText": true,
+    "h": 213
+   },
+   {
+    "title": "Signature IPS",
+    "text": "Signature IPS Click the action badge to switch between Block, Alert, or Off. Signature Category Severity Action Hit No data yet.",
+    "hasEmptyText": true,
+    "h": 167
+   }
+  ],
+  "image": "empty/11-fw.png"
+ },
+ {
+  "no": 12,
+  "key": "dlp",
+  "title": "Encryption & DLP",
+  "path": "/dlp/",
+  "status": 200,
+  "server_error": false,
+  "js_errors": [],
+  "cards": [
+   {
+    "title": "—",
+    "text": "— Data at rest encrypted",
+    "hasEmptyText": false,
+    "h": 88
+   },
+   {
+    "title": "0",
+    "text": "0 Keys due for rotation",
+    "hasEmptyText": true,
+    "h": 88
+   },
+   {
+    "title": "0",
+    "text": "0 Leaks blocked",
+    "hasEmptyText": true,
+    "h": 88
+   },
+   {
+    "title": "0/0",
+    "text": "0/0 Active DLP policies",
+    "hasEmptyText": true,
+    "h": 88
+   },
+   {
+    "title": "Encryption & Key Inventory",
+    "text": "Encryption & Key Inventory 90-day key rotation policy (ISO 27001 A.8.24, CIS 3). Asset At-rest In-transit Key Key age Status No data yet.",
+    "hasEmptyText": true,
+    "h": 167
+   },
+   {
+    "title": "DLP Policies",
+    "text": "DLP Policies Policy Channel Action Hit Active No data yet.",
+    "hasEmptyText": true,
+    "h": 135
+   },
+   {
+    "title": "DLP Scanner Test",
+    "text": "DLP Scanner Test Paste text then choose a delivery channel. Sample data is fictitious. Send via Email Send via Cloud Send via USB Send via Print Scan Encrypt wi",
+    "hasEmptyText": false,
+    "h": 296
+   },
+   {
+    "title": "Latest DLP Incidents",
+    "text": "Latest DLP Incidents Time User Channel Policy File Action No data yet.",
+    "hasEmptyText": true,
+    "h": 135
+   }
+  ],
+  "image": "empty/12-dlp.png"
+ },
+ {
+  "no": 13,
+  "key": "siem",
+  "title": "SIEM",
+  "path": "/siem/",
+  "status": 200,
+  "server_error": false,
+  "js_errors": [],
+  "cards": [
+   {
+    "title": "0/0",
+    "text": "0/0 Active log sources",
+    "hasEmptyText": true,
+    "h": 88
+   },
+   {
+    "title": "0",
+    "text": "0 Events per second (EPS)",
+    "hasEmptyText": true,
+    "h": 88
+   },
+   {
+    "title": "—",
+    "text": "— Parse rate (not measured yet)",
+    "hasEmptyText": false,
+    "h": 88
+   },
+   {
+    "title": "0",
+    "text": "0 Correlation detected",
+    "hasEmptyText": true,
+    "h": 88
+   },
+   {
+    "title": "Log Throughput (EPS)",
+    "text": "Log Throughput (EPS) 0 1 2 3 4 -290s -230s -170s -110s -50s",
+    "hasEmptyText": true,
+    "h": 305
+   },
+   {
+    "title": "Log Sources",
+    "text": "Log Sources No log source has sent events yet. A source silent for more than 15 minutes = a visibility gap that needs action. Parse rate is not measured yet (ne",
+    "hasEmptyText": true,
+    "h": 305
+   },
+   {
+    "title": "Cross-Source Correlation",
+    "text": "Cross-Source Correlation Results are computed from the logs below: brute force then success, port scan then exploitation, and impossible travel. No patterns det",
+    "hasEmptyText": true,
+    "h": 127
+   },
+   {
+    "title": "Log Explorer",
+    "text": "Log Explorer All sources All severities High Medium Low Info 0 of 0 logs · showing latest 25 Time Source Sev Message IP No data yet.",
+    "hasEmptyText": true,
+    "h": 216
+   }
+  ],
+  "image": "empty/13-siem.png"
+ },
+ {
+  "no": 14,
+  "key": "vuln",
+  "title": "Vulnerability Scan",
+  "path": "/vuln/",
+  "status": 200,
+  "server_error": false,
+  "js_errors": [],
+  "cards": [
+   {
+    "title": "Scheduled Vulnerability Scan",
+    "text": "Scheduled Vulnerability Scan No scanner connected. Schedule: Daily 02:00 Schedule: Weekly (Sunday 01:00) Schedule: Monthly Ready · scope: 7 assets (servers, lap",
+    "hasEmptyText": true,
+    "h": 235
+   },
+   {
+    "title": "0",
+    "text": "0 Open vulnerabilities",
+    "hasEmptyText": true,
+    "h": 88
+   },
+   {
+    "title": "0",
+    "text": "0 Open CVSS ≥ 9.0",
+    "hasEmptyText": true,
+    "h": 88
+   },
+   {
+    "title": "0",
+    "text": "0 Actively exploited (KEV)",
+    "hasEmptyText": true,
+    "h": 88
+   },
+   {
+    "title": "—",
+    "text": "— Patch coverage (no scan data)",
+    "hasEmptyText": true,
+    "h": 88
+   },
+   {
+    "title": "Vulnerability Management",
+    "text": "Vulnerability Management Mapped to OWASP A06, ISO 27001 A.8.8, NIST ID.RA, and CIS 7. CVE Component CVSS KEV Asset Priority Status No data yet.",
+    "hasEmptyText": true,
+    "h": 167
+   }
+  ],
+  "image": "empty/14-vuln.png"
+ },
+ {
+  "no": 15,
+  "key": "intel",
+  "title": "Threat Intel",
+  "path": "/intel/",
+  "status": 200,
+  "server_error": false,
+  "js_errors": [],
+  "cards": [
+   {
+    "title": "IOC Reputation Check",
+    "text": "IOC Reputation Check IP, domain, or hash. Checked against your IOC feed only (no external reputation service connected). Check Enter an IOC then press Check.",
+    "hasEmptyText": true,
+    "h": 178
+   },
+   {
+    "title": "Blocklist Firewall (0)",
+    "text": "Blocklist Firewall (0) Not connected to real devices yet: this records the action in APSOVIA only. Apply it on the firewall as well. Blocklist is empty.",
+    "hasEmptyText": true,
+    "h": 178
+   },
+   {
+    "title": "Latest IOC Feed",
+    "text": "Latest IOC Feed Indicator Type Category Confidence No data yet.",
+    "hasEmptyText": true,
+    "h": 135
+   },
+   {
+    "title": "Protected list",
+    "text": "Protected list IP addresses (or ranges), hosts and accounts that APSOVIA will never block, isolate or disable, whether by an analyst, an approval or an automati",
+    "hasEmptyText": false,
+    "h": 304
+   }
+  ],
+  "image": "empty/15-intel.png"
+ },
+ {
+  "no": 16,
+  "key": "risk",
+  "title": "Risk",
+  "path": "/risk/",
+  "status": 200,
+  "server_error": false,
+  "js_errors": [],
+  "cards": [
+   {
+    "title": "5×5 Risk Matrix",
+    "text": "5×5 Risk Matrix L = Likelihood, I = Impact (ISO 27001 clause 6.1.2). L1 L2 L3 L4 L5 I5 I4 I3 I2 I1",
+    "hasEmptyText": false,
+    "h": 394
+   },
+   {
+    "title": "Summary",
+    "text": "Summary Critical 0 risk(s) High 0 risk(s) Medium 0 risk(s) Low 0 risk(s) Score = L × I. Critical ≥ 20, High ≥ 12, Medium ≥ 6.",
+    "hasEmptyText": true,
+    "h": 394
+   },
+   {
+    "title": "Risk Register",
+    "text": "Risk Register ID Risk Score Level Treatment Annex A Control Owner Progress No data yet.",
+    "hasEmptyText": true,
+    "h": 135
+   }
+  ],
+  "image": "empty/16-risk.png"
+ },
+ {
+  "no": 17,
+  "key": "mitre",
+  "title": "MITRE ATT&CK",
+  "path": "/mitre/",
+  "status": 200,
+  "server_error": false,
+  "js_errors": [],
+  "cards": [
+   {
+    "title": "MITRE ATT&CK tactic matrix (Enterprise) — number of detected",
+    "text": "MITRE ATT&CK tactic matrix (Enterprise) — number of detected alerts TA 0 Reconnaissance TA 0 Resource Development TA 0 Initial Access TA 0 Execution TA 0 Persis",
+    "hasEmptyText": true,
+    "h": 349
+   }
+  ],
+  "image": "empty/17-mitre.png"
+ },
+ {
+  "no": 18,
+  "key": "std0",
+  "title": "Standards · ISO/IEC 27001:2022",
+  "path": "/std/0/",
+  "status": 200,
+  "server_error": false,
+  "js_errors": [],
+  "cards": [
+   {
+    "title": "ISO/IEC 27001:2022 (Annex A) — Not assessed",
+    "text": "ISO/IEC 27001:2022 (Annex A) — Not assessed A.5.24 Incident management planning Not assessed A.5.26 Response to incidents Not assessed A.6.3 Awareness & trainin",
+    "hasEmptyText": true,
+    "h": 417
+   },
+   {
+    "title": "Live Evidence from the Security Flow",
+    "text": "Live Evidence from the Security Flow Computed directly from event, alert, incident, and response data. Disabling a rule or skipping verification changes the sta",
+    "hasEmptyText": true,
+    "h": 398
+   }
+  ],
+  "image": "empty/18-std0.png"
+ },
+ {
+  "no": 19,
+  "key": "std1",
+  "title": "Standards · NIST CSF 2.0",
+  "path": "/std/1/",
+  "status": 200,
+  "server_error": false,
+  "js_errors": [],
+  "cards": [
+   {
+    "title": "NIST CSF 2.0 — Not assessed",
+    "text": "NIST CSF 2.0 — Not assessed GV Govern Not assessed ID Identify Not assessed PR Protect Not assessed DE Detect Not assessed RS Respond Not assessed RC Recover No",
+    "hasEmptyText": true,
+    "h": 267
+   },
+   {
+    "title": "Live Evidence from the Security Flow",
+    "text": "Live Evidence from the Security Flow Computed directly from event, alert, incident, and response data. Disabling a rule or skipping verification changes the sta",
+    "hasEmptyText": true,
+    "h": 322
+   }
+  ],
+  "image": "empty/19-std1.png"
+ },
+ {
+  "no": 20,
+  "key": "std2",
+  "title": "Standards · CIS Controls v8",
+  "path": "/std/2/",
+  "status": 200,
+  "server_error": false,
+  "js_errors": [],
+  "cards": [
+   {
+    "title": "CIS Controls v8 — Not assessed",
+    "text": "CIS Controls v8 — Not assessed 1 Inventory of Assets Not assessed 3 Data Protection Not assessed 5 Account Management Not assessed 7 Vulnerability Management No",
+    "hasEmptyText": true,
+    "h": 367
+   },
+   {
+    "title": "Live Evidence from the Security Flow",
+    "text": "Live Evidence from the Security Flow Computed directly from event, alert, incident, and response data. Disabling a rule or skipping verification changes the sta",
+    "hasEmptyText": true,
+    "h": 284
+   }
+  ],
+  "image": "empty/20-std2.png"
+ },
+ {
+  "no": 21,
+  "key": "std3",
+  "title": "Standards · OWASP Top 10",
+  "path": "/std/3/",
+  "status": 200,
+  "server_error": false,
+  "js_errors": [],
+  "cards": [
+   {
+    "title": "OWASP Top 10 (2021) — Not assessed",
+    "text": "OWASP Top 10 (2021) — Not assessed A01 Broken Access Control Not assessed A02 Cryptographic Failures Not assessed A03 Injection Not assessed A04 Insecure Design",
+    "hasEmptyText": true,
+    "h": 367
+   },
+   {
+    "title": "Live Evidence from the Security Flow",
+    "text": "Live Evidence from the Security Flow Computed directly from event, alert, incident, and response data. Disabling a rule or skipping verification changes the sta",
+    "hasEmptyText": true,
+    "h": 246
+   }
+  ],
+  "image": "empty/21-std3.png"
+ },
+ {
+  "no": 22,
+  "key": "ir",
+  "title": "Incident Playbook",
+  "path": "/ir/",
+  "status": 200,
+  "server_error": false,
+  "js_errors": [],
+  "cards": [
+   {
+    "title": "1. Preparation",
+    "text": "1. Preparation Playbooks & IR team roles documented Centralized logs (SIEM) & NTP time sync Escalation & vendor contacts updated Offline backup tested (ISO A.8.",
+    "hasEmptyText": false,
+    "h": 171
+   },
+   {
+    "title": "2. Detection & Analysis",
+    "text": "2. Detection & Analysis Triage alerts & determine severity Map to MITRE ATT&CK techniques Correlate logs & collect IOCs Document the incident timeline",
+    "hasEmptyText": false,
+    "h": 171
+   },
+   {
+    "title": "3. Containment, Eradication & Recovery",
+    "text": "3. Containment, Eradication & Recovery Isolate host / block IOC Remove persistence & patch vulnerabilities Reset affected credentials Restore services & monitor",
+    "hasEmptyText": false,
+    "h": 171
+   },
+   {
+    "title": "4. Post-Incident Activity",
+    "text": "4. Post-Incident Activity Lessons learned within 5 business days Update detection rules & playbooks Report to management (ISO 27001 cl. 10) Track corrective act",
+    "hasEmptyText": false,
+    "h": 171
+   }
+  ],
+  "image": "empty/22-ir.png"
+ },
+ {
+  "no": 23,
+  "key": "audit",
+  "title": "Audit Log",
+  "path": "/audit/",
+  "status": 200,
+  "server_error": false,
+  "js_errors": [],
+  "cards": [
+   {
+    "title": "Audit Log",
+    "text": "Audit Log Every sign-in, account change and SOC action, with who did it and from where (ISO 27001 A.8.15, CIS 8). Entries are append-only: they cannot be edited",
+    "hasEmptyText": true,
+    "h": 380
+   }
+  ],
+  "image": "empty/23-audit.png"
+ }
+]
