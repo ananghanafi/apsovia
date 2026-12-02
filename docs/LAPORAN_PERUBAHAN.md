@@ -518,3 +518,17 @@ Akses ke perangkat kantor belum tersedia. Karena itu jalurnya dibangun dan diuji
 - Database uji dihapus setelahnya.
 
 **Belum bisa diuji:** log dari perangkat kantor sungguhan. Langkah ujinya ada di `docs/INGEST.md` bagian 3. Field log asli bisa berbeda menurut firmware dan pengaturan perangkat.
+
+## 24. Data demo dikosongkan (2 Desember 2026)
+
+- Perintah baru `manage.py purge_demo`:
+  - Tanpa `--yes` hanya menampilkan apa yang akan dihapus.
+  - Menolak jalan saat `DEMO_MODE=1`, karena simulator akan mengisi ulang tabel.
+  - Semua penghapusan dalam satu transaksi: jika gagal di tengah, tidak ada yang terhapus.
+- Diuji dua kali di salinan database asli yang di-restore dari backup. Uji pertama menemukan bug di perintah itu sendiri; berkat transaksi, tidak ada yang terhapus. Setelah diperbaiki: semua tabel demo kosong, data yang disimpan tetap utuh, dan 20 halaman terbuka normal.
+- **Eksekusi di database asli:**
+  - Server dan engine dihentikan, `DEMO_MODE=0` di `.env` (salinan `.env` sebelumnya: `.env.bak-before-golive`, diabaikan git), lalu backup terakhir dibuat (`apsovia-20261202-123859.dump.enc`).
+  - 369.226 baris demo dihapus: event, alert, incident beserta timeline dan tugasnya, tindakan, perintah perangkat, riwayat email, IP diblokir, dan data contoh firewall/IPS, kerentanan, DLP, IOC, risiko, direktori simulasi, dan host.
+  - **Disimpan:** 5 akun konsol beserta MFA, kebijakan MFA, pengaturan otomatisasi, 10 aturan deteksi (penghitung di-nol-kan), sumber log, dan audit log (1.088 entri, termasuk entri pengosongan ini).
+- Engine kini berjalan dengan `demo mode: off`, dan simulator tidak lagi membuat data.
+- **Kembali ke data demo** hanya bisa dengan memulihkan backup di atas (`scripts/restore_db.sh`) dan `DEMO_MODE=1`.
