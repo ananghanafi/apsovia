@@ -175,6 +175,9 @@ SESSION_IDLE_MINUTES = int(os.getenv('SESSION_IDLE_MINUTES', '30'))
 
 # Security events are kept this many days, then removed by the engine (a little each minute).
 EVENT_RETENTION_DAYS = int(os.environ.get("EVENT_RETENTION_DAYS", "8"))
+# Daily encrypted backup started by the engine (scripts/backup_db.sh) from this hour, local time. Off during tests.
+BACKUP_DAILY = (not TESTING) and os.environ.get("BACKUP_DAILY", "1") == "1"
+BACKUP_HOUR = int(os.environ.get("BACKUP_HOUR", "2"))
 # Dashboard event numbers are computed once and shared for this many seconds (0 = always fresh; tests use 0).
 DASHBOARD_CACHE_SECONDS = 0 if TESTING else int(os.environ.get("DASHBOARD_CACHE_SECONDS", "15"))
 

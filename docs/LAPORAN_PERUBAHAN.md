@@ -532,3 +532,18 @@ Akses ke perangkat kantor belum tersedia. Karena itu jalurnya dibangun dan diuji
   - **Disimpan:** 5 akun konsol beserta MFA, kebijakan MFA, pengaturan otomatisasi, 10 aturan deteksi (penghitung di-nol-kan), sumber log, dan audit log (1.088 entri, termasuk entri pengosongan ini).
 - Engine kini berjalan dengan `demo mode: off`, dan simulator tidak lagi membuat data.
 - **Kembali ke data demo** hanya bisa dengan memulihkan backup di atas (`scripts/restore_db.sh`) dan `DEMO_MODE=1`.
+
+## 25. Backup harian otomatis lewat engine (retensi 7 hari)
+
+- **Retensi:** backup terenkripsi yang lebih tua dari **7 hari** dihapus (`BACKUP_KEEP_DAYS=7` di `.env`); 3 backup terbaru selalu disimpan.
+- **Kenapa lewat engine:** jadwal macOS (launchd) ditolak sistem ("Operation not permitted"), karena proses latar belakang tidak boleh membaca folder Documents tempat APSOVIA berada. Backup harian sekarang dimulai oleh engine (`daily_backup()` di `run_engine`), tanpa izin tambahan dari macOS.
+- **Jadwal:**
+  - Mulai pukul `BACKUP_HOUR` (default 02.00 WIB), sekali per hari.
+  - Jika laptop mati atau tidur pada jam itu, backup dijalankan begitu engine menyala lagi pada hari yang sama.
+  - Berjalan di thread terpisah, sehingga deteksi tidak tertahan.
+  - Jika gagal, dicoba ulang setelah 1 jam.
+  - Hasilnya disimpan di pengaturan `backup` dan dicatat di Audit Log.
+  - `BACKUP_DAILY=0` mematikannya; nonaktif selama test.
+- **Isi backup** (`scripts/backup_db.sh`): seluruh database, yaitu akun, hash password, rahasia MFA (terenkripsi), event 8 hari, alert, incident, audit log, aset, sumber log, dan pengaturan. File dienkripsi AES-256-GCM dan diverifikasi bisa didekripsi sebelum salinan polosnya dihapus. `.env` dan kode tidak ikut.
+- **Diuji:** 5 test baru (`DailyBackup`); seluruh suite 212 test lulus. Uji langsung: engine yang dinyalakan pukul 15.20 menjalankan backup hari itu (152 KB) dan mencatatnya di Audit Log.
+- **Di server Linux**, cara yang sama berlaku selama layanan `apsovia-engine` berjalan.

@@ -300,3 +300,62 @@ class DowntimeCatchUp(Base):
         minutes, _ = E.catch_up(E.now() - timedelta(days=3), max_hours=2)
         self.assertEqual(minutes, 120)
         self.assertTrue(AuditLog.objects.filter(action__contains="older events were not re-checked").exists())
+
+
+@override_settings(BACKUP_DAILY=True, BACKUP_HOUR=2)
+class DailyBackup(TestCase):
+    """The engine starts the encrypted backup once a day from BACKUP_HOUR, and retries a failure after an hour."""
+
+    def run_at(self, hhmm, rc=0, line="2026-12-03 02:00:01 OK: /backups/apsovia-x.dump.enc (1M)", day=3):
+        from datetime import datetime
+        from unittest import mock
+
+        from django.utils import timezone as tz
+
+        from soc.management.commands import run_engine as R
+        t = tz.make_aware(datetime(2026, 12, day, *hhmm))
+        calls = []
+
+        class SyncThread:
+            def __init__(self, target, name, daemon):
+                self.target = target
+
+            def start(self):
+                self.target()
+
+            def is_alive(self):
+                return False
+
+        def fake_run(cmd, **kw):
+            calls.append(cmd)
+            return mock.Mock(returncode=rc, stdout=line, stderr="")
+        R._backup["thread"] = None
+        with mock.patch("threading.Thread", SyncThread), mock.patch("subprocess.run", fake_run):
+            started = R.daily_backup(t)
+        return started, calls
+
+    def test_not_before_the_hour(self):
+        self.assertEqual(self.run_at((1, 59)), (False, []))
+
+    def test_runs_once_a_day_and_records_the_result(self):
+        started, calls = self.run_at((2, 0))
+        self.assertTrue(started)
+        self.assertTrue(calls[0][1].endswith("scripts/backup_db.sh"))
+        self.assertEqual(Setting.get("backup")["status"], "ok")
+        self.assertTrue(AuditLog.objects.filter(action__startswith="Daily backup completed").exists())
+        self.assertEqual(self.run_at((14, 0)), (False, []), "only once a day")
+        self.assertTrue(self.run_at((2, 5), day=4)[0], "next day again")
+
+    def test_machine_off_at_two_runs_later_the_same_day(self):
+        self.assertTrue(self.run_at((9, 30))[0])
+
+    def test_failure_is_retried_after_an_hour(self):
+        started, _ = self.run_at((2, 0), rc=1, line="FAILED: pg_dump of apsovia")
+        self.assertEqual(Setting.get("backup")["status"], "failed")
+        self.assertTrue(AuditLog.objects.filter(action__startswith="Daily backup FAILED").exists())
+        self.assertFalse(self.run_at((2, 30))[0], "not retried within the hour")
+        self.assertTrue(self.run_at((3, 1))[0], "retried after an hour")
+
+    @override_settings(BACKUP_DAILY=False)
+    def test_can_be_switched_off(self):
+        self.assertEqual(self.run_at((3, 0)), (False, []))

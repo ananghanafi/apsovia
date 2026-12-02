@@ -44,7 +44,8 @@ _last_housekeeping = [0.0]
 
 
 def housekeeping(force=False):
-    """Once a minute: sign out idle sessions, drop expired sessions, lift expired IP blocks, remove old events."""
+    """Once a minute: sign out idle sessions, drop expired sessions, lift expired IP blocks, remove old events,
+    and start the daily backup when it is due."""
     if not force and time.time() - _last_housekeeping[0] < 60:
         return
     _last_housekeeping[0] = time.time()
@@ -53,6 +54,59 @@ def housekeeping(force=False):
         purge_stale_sessions()
         E.expire_blocks()
     E.purge_old_events()
+    daily_backup()
+
+
+_backup = {"thread": None}
+
+
+def daily_backup(now=None):
+    """Once a day from BACKUP_HOUR (local time): run scripts/backup_db.sh in a background thread, so detection is
+    never held up. If the machine was off at that hour, it runs as soon as the engine is back the same day.
+    A failed run is retried after an hour. Result kept in Setting "backup" and written to the audit log."""
+    import subprocess
+    import threading
+    from datetime import datetime
+    from pathlib import Path
+
+    if not getattr(settings, "BACKUP_DAILY", False):
+        return False
+    now = timezone.localtime(now)
+    if now.hour < settings.BACKUP_HOUR:
+        return False
+    st = Setting.get("backup", {})
+    today = now.date().isoformat()
+    if st.get("date") == today and st.get("status") in ("ok", "running"):
+        return False
+    if st.get("status") == "failed" and st.get("tried") and \
+            (now - datetime.fromisoformat(st["tried"])).total_seconds() < 3600:
+        return False
+    if _backup["thread"] is not None and _backup["thread"].is_alive():
+        return False
+    script = Path(settings.BASE_DIR) / "scripts" / "backup_db.sh"
+    Setting.put("backup", {**st, "date": today, "status": "running", "tried": now.isoformat()})
+
+    def run():
+        from django.db import connection as conn
+        try:
+            r = subprocess.run(["/bin/bash", str(script)], capture_output=True, text=True, timeout=3600)
+            out = (r.stdout + r.stderr).strip().splitlines()
+            line = next((x for x in reversed(out) if "OK:" in x or "FAILED" in x), out[-1] if out else "no output")
+            ok = r.returncode == 0 and "OK:" in line
+            Setting.put("backup", {"date": today, "status": "ok" if ok else "failed", "tried": now.isoformat(),
+                                   "result": line[-300:]})
+            with acting("system:engine"):
+                E.aud(("Daily backup completed: " if ok else "Daily backup FAILED (retry in 1 hour): ") + line[-200:],
+                      target="backup")
+        except Exception as e:
+            Setting.put("backup", {"date": today, "status": "failed", "tried": now.isoformat(), "result": str(e)[:300]})
+        finally:
+            if threading.current_thread().name == "apsovia-backup":
+                conn.close()  # the thread's own DB connection
+
+    _backup["thread"] = threading.Thread(target=run, name="apsovia-backup", daemon=True)
+    _backup["thread"].start()
+    return True
 
 
 def step():
