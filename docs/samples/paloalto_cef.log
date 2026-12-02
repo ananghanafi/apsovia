@@ -1,0 +1,7 @@
+<14>CEF:0|Palo Alto Networks|PAN-OS|10.2.4|end|TRAFFIC|1|rt={MS:-280} src=10.20.1.15 dst=8.8.8.8 dpt=443 act=allow cat=TRAFFIC dvchost=PA-HQ
+<14>CEF:0|Palo Alto Networks|PAN-OS|10.2.4|deny|TRAFFIC|3|rt={MS:-260} src=203.0.113.150 dst=10.20.1.10 dpt=3389 act=deny cat=TRAFFIC dvchost=PA-HQ
+<12>CEF:0|Palo Alto Networks|PAN-OS|10.2.4|web-browsing|Cross-Site Scripting (XSS) attempt|6|rt={MS:-240} src=203.0.113.155 dst=10.20.5.10 dpt=443 act=reset-both cat=THREAT dhost=web-prod-01 dvchost=PA-HQ
+<12>CEF:0|Palo Alto Networks|PAN-OS|10.2.4|web-browsing|SQL Injection attempt|7|rt={MS:-220} src=203.0.113.155 dst=10.20.5.10 dpt=443 act=reset-both cat=THREAT dhost=web-prod-01 dvchost=PA-HQ
+<12>CEF:0|Palo Alto Networks|PAN-OS|10.2.4|portscan|Port Scan detected|5|rt={MS:-200} src=203.0.113.160 dst=10.20.1.1 cnt=120 act=alert cat=THREAT dvchost=PA-HQ
+<10>CEF:0|Palo Alto Networks|PAN-OS|10.2.4|wildfire-virus|Malware detected: Trojan.Win32.Agent|9|rt={MS:-180} src=10.20.1.22 dst=198.51.100.50 dpt=80 act=block-url cat=THREAT dhost=hr-laptop-17 fname=invoice.exe dvchost=PA-HQ
+<14>CEF:0|Palo Alto Networks|PAN-OS|10.2.4|deny|TRAFFIC|3|rt={MS:-160} src=203.0.113.151 dst=10.20.1.10 dpt=22 act=deny cat=TRAFFIC dvchost=PA-HQ

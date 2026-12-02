@@ -162,11 +162,12 @@ def start_delivery_thread(is_active, stop, log):
         while not stop["now"]:
             try:
                 if is_active():
+                    from soc import connectors
                     if time.time() - last_release > 60:
                         notify.release_stuck()
+                        connectors.release_stuck()
                         last_release = time.time()
                     notify.deliver_due()
-                    from soc import connectors
                     with acting("system:engine"):
                         connectors.deliver_due()
             except Exception:

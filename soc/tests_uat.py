@@ -340,7 +340,7 @@ class DailyBackup(TestCase):
     def test_runs_once_a_day_and_records_the_result(self):
         started, calls = self.run_at((2, 0))
         self.assertTrue(started)
-        self.assertTrue(calls[0][1].endswith("scripts/backup_db.sh"))
+        self.assertTrue(calls[0][1].replace("\\", "/").endswith("scripts/backup_db.sh"))  # path separator differs on Windows
         self.assertEqual(Setting.get("backup")["status"], "ok")
         self.assertTrue(AuditLog.objects.filter(action__startswith="Daily backup completed").exists())
         self.assertEqual(self.run_at((14, 0)), (False, []), "only once a day")

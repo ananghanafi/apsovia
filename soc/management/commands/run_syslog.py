@@ -92,7 +92,12 @@ class Command(BaseCommand):
                 self.stderr.write(f"Dropped {len(lines)} line(s) from unregistered sender {ip}")
                 continue
             for i in range(0, len(lines), 500):
-                out = ingest(lines[i:i + 500], src)
+                try:
+                    out = ingest(lines[i:i + 500], src)
+                except Exception as e:  # one bad batch or a DB hiccup must not kill the receiver or drop other sources
+                    self.stderr.write(f"{src.name}: could not store {len(lines[i:i + 500])} line(s): {type(e).__name__}: {e}")
+                    close_old_connections()
+                    continue
                 self.stdout.write(f"{src.name}: {out}")
         self.stdout.flush()
 

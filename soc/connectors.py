@@ -63,8 +63,14 @@ def _claim(limit=20):
     with transaction.atomic():
         rows = list(DeviceCommand.objects.select_for_update(skip_locked=True)
                     .filter(status="queued", next_attempt__lte=timezone.now()).order_by("created")[:limit])
-        DeviceCommand.objects.filter(pk__in=[c.pk for c in rows]).update(status="sending")
+        DeviceCommand.objects.filter(pk__in=[c.pk for c in rows]).update(status="sending", last_attempt=timezone.now())
     return rows
+
+
+def release_stuck(minutes=5):
+    """Commands left in 'sending' by a crashed engine go back to the queue (the handler must be idempotent)."""
+    cut = timezone.now() - timedelta(minutes=minutes)
+    return DeviceCommand.objects.filter(status="sending", last_attempt__lt=cut).update(status="queued")
 
 
 def deliver(cmd):

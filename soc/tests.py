@@ -1423,6 +1423,26 @@ class ActionOutputPart2Tests(TestCase):
         finally:
             connectors.REGISTRY.clear()
 
+    def test_device_command_stuck_in_sending_is_requeued(self):
+        from soc import connectors
+        from soc.models import DeviceCommand
+        calls = []
+        try:
+            connectors.register("block_ip", lambda cmd: calls.append(cmd.target) or "ok")
+            E.add_bl("198.18.4.7", "test", quiet=True)
+            c = DeviceCommand.objects.get(target="198.18.4.7")
+            self.assertEqual(len(connectors._claim()), 1)  # claimed, then the engine "crashes" before delivering
+            c.refresh_from_db()
+            self.assertEqual(c.status, "sending")
+            self.assertEqual(connectors.release_stuck(), 0)  # a fresh claim is left alone
+            DeviceCommand.objects.filter(pk=c.pk).update(last_attempt=E.now() - E.timedelta(minutes=10))
+            self.assertEqual(connectors.release_stuck(), 1)
+            self.assertEqual(connectors.deliver_due(), 1)
+            c.refresh_from_db()
+            self.assertEqual((c.status, calls), ("applied", ["198.18.4.7"]))
+        finally:
+            connectors.REGISTRY.clear()
+
     def test_response_center_shows_device_status(self):
         self.assertContains(self.client.get("/resp/"), "Device commands")
 

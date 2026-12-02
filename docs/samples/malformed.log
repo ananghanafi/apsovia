@@ -1,0 +1,5 @@
+this is not a log line at all
+<13>Dec  2 10:00:00 host app: hello world
+CEF:0|Vendor|Product
+{"ev": "login_failed", "ip":
+type=traffic subtype=forward action=deny

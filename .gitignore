@@ -52,3 +52,14 @@ backups/
 
 # Playwright login session for docs/integrasi (contains a session cookie)
 docs/integrasi/.auth/
+
+# Generated documentation output (rebuild with the scripts in docs/integrasi and docs/report).
+# Keep the scripts and the HTML sources in Git; do not keep the binaries.
+docs/integrasi/screenshots/
+docs/integrasi/diagrams/
+docs/integrasi/*.docx
+docs/report/guide_img/
+docs/report/*.pdf
+
+# Sample logs are test fixtures (soc/tests_ingest.py), so they must stay in Git despite *.log above.
+!docs/samples/*.log
