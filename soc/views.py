@@ -515,7 +515,7 @@ def cases(request):
     feed.sort(key=lambda x: x[1].t, reverse=True)
     return page(request, "cases", ifs=ifs, lst=lst, act=len(act), cr=cr, br=br,
                 mtta=(E.fm(ma) if ma else "—") + " / " + (E.fm(mr) if mr else "—"), cur=cur, det=det, feed=feed[:9],
-                audit=AuditLog.objects.all()[:10], sevn_rev=list(reversed(C.SEVN)))
+                audit=AuditLog.objects.all()[:100], sevn_rev=list(reversed(C.SEVN)))
 
 
 def _inc_detail(i):
