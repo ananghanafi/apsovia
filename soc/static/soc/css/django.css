@@ -143,6 +143,7 @@ table.aud tr:hover td{background:var(--color-hover)}
 table.aud td:nth-child(3) .tag{margin:0;font-size:11.5px;padding:1px 7px}
 @media (max-width:760px){table.aud th:nth-child(4),table.aud td:nth-child(4){display:none}table.aud th:nth-child(1){width:92px}table.aud th:nth-child(2){width:68px}table.aud th:nth-child(3){width:96px}}
 /* Incident Response: live feed beside the (wider) audit trail; stacked on narrow screens */
-.feed-aud{display:grid;grid-template-columns:minmax(280px,1fr) minmax(0,2fr);gap:12px;margin-top:12px;align-items:start}
+.feed-aud{display:grid;grid-template-columns:minmax(0,2fr) minmax(280px,1fr);gap:12px;margin-top:12px;align-items:start}
 .feed-aud>.card{min-width:0}
+.feed-aud>.card:last-child{order:-1}
 @media (max-width:1100px){.feed-aud{grid-template-columns:1fr}}
