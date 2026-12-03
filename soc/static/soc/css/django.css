@@ -128,7 +128,7 @@ a.pgb:hover,button.pgb:hover{background:var(--color-hover);border-color:var(--ac
 .pgb.gap{border-color:transparent;background:none}
 
 /* audit trail table: short columns centred, details justified */
-table.aud{table-layout:fixed;width:100%}
+table.aud{table-layout:fixed;width:100%;min-width:0}
 table.aud th,table.aud td{vertical-align:middle;padding:10px 12px}
 table.aud th{text-align:center}
 table.aud th:nth-child(1),table.aud td:nth-child(1){width:120px;text-align:center}
@@ -139,3 +139,4 @@ table.aud td:nth-child(4){text-align:justify;text-justify:inter-word;hyphens:aut
 table.aud .aud-t{white-space:nowrap;color:var(--mu);font-size:12.5px;line-height:1.5;font-variant-numeric:tabular-nums}
 table.aud .aud-t b{color:var(--tx);font-weight:600;font-size:13.5px}
 table.aud td:nth-child(2) .tag{margin:0}
+@media (max-width:760px){table.aud th:nth-child(3),table.aud td:nth-child(3){display:none}table.aud th:nth-child(1),table.aud td:nth-child(1){width:92px}table.aud th:nth-child(2),table.aud td:nth-child(2){width:110px}}
