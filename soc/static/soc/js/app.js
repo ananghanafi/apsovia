@@ -384,7 +384,6 @@
       if (nx && nx.classList.contains("pgx") && nx.hasAttribute("data-server")) return;
       var rows = Array.prototype.filter.call(tb.rows, function (r) { return !r.querySelector("th"); });
       if (nx && nx.classList.contains("pgx")) nx.parentNode.removeChild(nx);
-      if (rows.length <= 5) return;
       var key = "pg:" + location.pathname + ":" + idx, st = {};
       try { st = JSON.parse(sessionStorage.getItem(key)) || {}; } catch (e) { st = {}; }
       var per = PER.indexOf(st.per) >= 0 ? st.per : 10, cur = st.page || 1;
@@ -405,7 +404,6 @@
         bar.innerHTML = '<label class="pgr">Rows <select aria-label="Rows per page">' +
           PER.map(function (n) { return "<option" + (n === per ? " selected" : "") + ">" + n + "</option>"; }).join("") + "</select></label>";
         bar.querySelector("select").onchange = function () { per = +this.value; cur = 1; draw(); };
-        if (np < 2) return;
         var nav = document.createElement("nav"); nav.className = "pgn"; nav.setAttribute("aria-label", "Pages");
         nav.appendChild(btn("‹", cur > 1 ? cur - 1 : 0, "", "Previous page"));
         var last = 0;
