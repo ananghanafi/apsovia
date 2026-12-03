@@ -437,7 +437,7 @@ def alerts(request):
     if fq:
         qs = qs.filter(Q(code__icontains=fq) | Q(title__icontains=fq) | Q(severity__icontains=fq) | Q(tactic__icontains=fq) |
                        Q(technique__icontains=fq) | Q(ip__icontains=fq) | Q(asset__icontains=fq) | Q(rule__icontains=fq))
-    pg = Paginator(qs, 25).get_page(request.GET.get("page"))
+    pg = _paged(request, qs)
     sel = request.GET.get("sel")
     a = Alert.objects.filter(code=sel).select_related("incident").first() if sel else None
     det = None
@@ -452,6 +452,20 @@ def alerts(request):
     if request.GET.get("partial"):
         return render(request, "soc/components/alert_block.html", ctx)
     return page(request, "alerts", **ctx)
+
+
+PER_CHOICES = (5, 10, 25, 50)
+
+
+def _paged(request, qs, default=10):
+    """Paginate with the user's rows-per-page choice (?per=5|10|25|50)."""
+    try:
+        per = int(request.GET.get("per", default))
+    except ValueError:
+        per = default
+    if per not in PER_CHOICES:
+        per = default
+    return Paginator(qs, per).get_page(request.GET.get("page"))
 
 
 def _qs(request, drop=()):
@@ -846,7 +860,7 @@ def vuln(request):
     prog = 0
     if sc.get("run"):
         prog = min(99, round((n - datetime.fromisoformat(sc["t0"])).total_seconds() / sc.get("dur", 5) * 100))
-    pg = Paginator(allv, 10).get_page(request.GET.get("page"))
+    pg = _paged(request, allv)
     for c in pg:
         c.sv = "Critical" if c.cvss >= 9 else "High" if c.cvss >= 7 else "Medium" if c.cvss >= 4 else "Low"
         c.prio = "P1" if c.kev or c.cvss >= 9 else "P2" if c.cvss >= 7 else "P3"
@@ -1002,12 +1016,12 @@ def _audit_qs(request):
 
 def audit(request):
     qs, f = _audit_qs(request)
-    pg = Paginator(qs, 50).get_page(request.GET.get("page"))
+    pg = _paged(request, qs)
     actors = sorted(AuditLog.objects.order_by().values_list("actor", flat=True).distinct())
     from urllib.parse import urlencode
     keep = urlencode({k: v for k, v in f.items() if v})
     return page(request, "audit", pg=pg, f=f, actors=actors, total=AuditLog.objects.count(), shown=pg.paginator.count,
-                keep=keep)
+                keep=keep, qs_base=_qs(request, drop=["page"]))
 
 
 def notifications_log(request):
@@ -1017,9 +1031,9 @@ def notifications_log(request):
     st = request.GET.get("status", "")
     if st in dict(NotificationLog.STATUSES):
         qs = qs.filter(status=st)
-    pg = Paginator(qs, 50).get_page(request.GET.get("page"))
+    pg = _paged(request, qs)
     from soc import notify
-    return page(request, "audit", tpl="notifications", pg=pg, st=st, statuses=NotificationLog.STATUSES,
+    return page(request, "audit", tpl="notifications", pg=pg, st=st, statuses=NotificationLog.STATUSES, qs_base=_qs(request, drop=["page"]),
                 smtp=bool(settings.EMAIL_HOST), rcpt=notify.recipients(), transport=settings.NOTIFY_TRANSPORT)
 
 
@@ -1916,7 +1930,7 @@ def assets(request):
         qs = qs.filter(kind=fk)
     if fc in dict(Asset.CRIT):
         qs = qs.filter(criticality=fc)
-    pg = Paginator(qs, 50).get_page(request.GET.get("page"))
+    pg = _paged(request, qs)
     items = list(pg)
     names = [a.name for a in items]
     ips = [i for a in items for i in a.ips]

@@ -117,6 +117,7 @@
   document.addEventListener("change", function (e) {
     var t = e.target;
     if (t.dataset.chg) { var d = collect(t); d.v = t.value; run(d); return; }
+    if (t.dataset.nav === "per") { var pq = new URLSearchParams(location.search); pq.set("per", t.value); pq.delete("page"); pq.delete("partial"); location.href = "?" + pq.toString(); return; }
     if (t.dataset.nav === "ifs") { location.href = "?ifs=" + encodeURIComponent(t.value); return; }
     if (t.dataset.nav === "rep") { location.href = "?rep=" + encodeURIComponent(t.value) + (/[?&]on=1/.test(location.search) ? "&on=1" : ""); return; }
     if (t.dataset.k) { post("/api/act/", { k: "chk", a: t.dataset.k, v: t.checked }); }
@@ -141,7 +142,7 @@
         var qs = q.toString();
         history.replaceState(null, "", location.pathname + (qs ? "?" + qs : ""));
         q.set("partial", "1");
-        fetch(location.pathname + "?" + q.toString(), { credentials: "same-origin" }).then(function (r) { return r.text(); }).then(function (h) { tgt.innerHTML = h; });
+        fetch(location.pathname + "?" + q.toString(), { credentials: "same-origin" }).then(function (r) { return r.text(); }).then(function (h) { tgt.innerHTML = h; pageTables(); });
       }
       box.addEventListener("input", function () { clearTimeout(tm); tm = setTimeout(go, 250); });
     });
@@ -374,7 +375,57 @@
     var code = d.dataset.unread; d.removeAttribute("data-unread");
     post("/api/act/", { k: "nread", a: code }).then(function (r) { if (r && r.unread !== undefined) setBadge(r.unread); });
   }
+  /* ---------------- table pager: rows 5/10/25/50 + page numbers (all tables except the dashboard) ---------------- */
+  var PER = [5, 10, 25, 50];
+  function pageTables() {
+    if (document.body.dataset.tab === "dashboard") return;
+    $$("#v .tbl > table").forEach(function (tb, idx) {
+      var wrap = tb.parentNode, nx = wrap.nextElementSibling;
+      if (nx && nx.classList.contains("pgx") && nx.hasAttribute("data-server")) return;
+      var rows = Array.prototype.filter.call(tb.rows, function (r) { return !r.querySelector("th"); });
+      if (nx && nx.classList.contains("pgx")) nx.parentNode.removeChild(nx);
+      if (rows.length <= 5) return;
+      var key = "pg:" + location.pathname + ":" + idx, st = {};
+      try { st = JSON.parse(sessionStorage.getItem(key)) || {}; } catch (e) { st = {}; }
+      var per = PER.indexOf(st.per) >= 0 ? st.per : 10, cur = st.page || 1;
+      var bar = document.createElement("div"); bar.className = "pgx";
+      wrap.parentNode.insertBefore(bar, wrap.nextSibling);
+      function btn(lbl, p, cls, aria) {
+        var b = document.createElement(p ? "button" : "span");
+        b.className = "pgb" + (cls ? " " + cls : ""); b.textContent = lbl;
+        if (p) { b.type = "button"; b.onclick = function () { cur = p; draw(); }; } else b.setAttribute("aria-disabled", "true");
+        if (aria) b.setAttribute("aria-label", aria);
+        return b;
+      }
+      function draw() {
+        var np = Math.max(1, Math.ceil(rows.length / per));
+        cur = Math.min(Math.max(1, cur), np);
+        try { sessionStorage.setItem(key, JSON.stringify({ per: per, page: cur })); } catch (e) { /* private mode */ }
+        rows.forEach(function (r, i) { r.hidden = i < (cur - 1) * per || i >= cur * per; });
+        bar.innerHTML = '<label class="pgr">Rows <select aria-label="Rows per page">' +
+          PER.map(function (n) { return "<option" + (n === per ? " selected" : "") + ">" + n + "</option>"; }).join("") + "</select></label>";
+        bar.querySelector("select").onchange = function () { per = +this.value; cur = 1; draw(); };
+        if (np < 2) return;
+        var nav = document.createElement("nav"); nav.className = "pgn"; nav.setAttribute("aria-label", "Pages");
+        nav.appendChild(btn("‹", cur > 1 ? cur - 1 : 0, "", "Previous page"));
+        var last = 0;
+        for (var i = 1; i <= np; i++) {
+          if (i === 1 || i === np || Math.abs(i - cur) <= 1) {
+            if (i - last > 1) nav.appendChild(btn("…", 0, "gap"));
+            var b = btn(String(i), i === cur ? 0 : i, i === cur ? "on" : "");
+            if (i === cur) b.setAttribute("aria-current", "page");
+            nav.appendChild(b); last = i;
+          }
+        }
+        nav.appendChild(btn("›", cur < np ? cur + 1 : 0, "", "Next page"));
+        bar.appendChild(nav);
+      }
+      draw();
+    });
+  }
+
   function initPage() {
+    pageTables();
     reopenBar();
     markOpenAlert();
     lockDenied();

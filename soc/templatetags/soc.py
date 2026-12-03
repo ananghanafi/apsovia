@@ -125,3 +125,10 @@ def mini(label, value):
 @register.simple_tag
 def opt_selected(a, b):
     return mark_safe(" selected") if str(a) == str(b) else ""
+
+
+@register.filter
+def page_range(pg):
+    """Elided page numbers for the pager: 1 2 3 … 9 (None marks a gap)."""
+    return [None if x == pg.paginator.ELLIPSIS else x
+            for x in pg.paginator.get_elided_page_range(pg.number, on_each_side=1, on_ends=1)]

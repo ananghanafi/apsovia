@@ -14,6 +14,6 @@
 <td>{{ n.attempts }}</td><td style="white-space:nowrap">{{ n.sent_at|date:"d M H:i:s"|default:"—" }}</td>
 <td class="note">{% with e=n.errors|last %}{% if e %}{{ e.1 }}{% else %}—{% endif %}{% endwith %}</td></tr>
 {% empty %}<tr><td colspan="9" class="note">No notifications yet. They appear here when the engine confirms a Critical incident from real log data.</td></tr>{% endfor %}</table></div>
-{% if pg.paginator.num_pages > 1 %}<div class="fb" style="margin-top:10px">{% if pg.has_previous %}<a class="btn" href="?page={{ pg.previous_page_number }}{% if st %}&status={{ st }}{% endif %}">‹ Newer</a>{% endif %}{% if pg.has_next %}<a class="btn" href="?page={{ pg.next_page_number }}{% if st %}&status={{ st }}{% endif %}">Older ›</a>{% endif %}</div>{% endif %}
+{% include "soc/components/pagination.html" with page_obj=pg %}
 </div>
 {% endblock %}
