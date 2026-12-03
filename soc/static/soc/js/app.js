@@ -390,7 +390,7 @@
     fb.appendChild(lbl);
   }
   function pageTables() {
-    if (document.body.dataset.tab === "dashboard") return;
+    if (["dashboard", "engine"].indexOf(document.body.dataset.tab) >= 0) return;
     $$("#v .tbl > table").forEach(function (tb, idx) {
       var wrap = tb.parentNode, nx = wrap.nextElementSibling;
       if (nx && nx.classList.contains("pgx") && nx.hasAttribute("data-server")) { placeRows(nx, wrap, idx); return; }
