@@ -189,6 +189,34 @@
     syncSidebar();
   }
   if (sbtg) { sbtg.addEventListener("click", toggleSidebar); syncSidebar(); }
+
+  /* ---------------- sidebar tooltips ----------------
+     A single floating label on <body>: the menu scrolls, so a label inside it would be clipped.
+     Collapsed sidebar: every icon. Expanded: only icon-only items (logo, collapse button). */
+  var tipEl = null, tipFor = null;
+  function hideTip() { if (tipEl) { tipEl.remove(); tipEl = null; } tipFor = null; }
+  function showTip(el) {
+    if (window.matchMedia && window.matchMedia("(max-width:800px)").matches) return;
+    if (!html.classList.contains("sb-c") && !el.hasAttribute("data-tip-always")) return;
+    var text = el === sbtg ? (html.classList.contains("sb-c") ? "Expand sidebar  [" : "Collapse sidebar  [") : el.dataset.tip;
+    if (!text) return;
+    hideTip();
+    tipFor = el;
+    tipEl = document.createElement("div");
+    tipEl.className = "sbtip"; tipEl.setAttribute("role", "tooltip"); tipEl.textContent = text;
+    var r = el.getBoundingClientRect();
+    tipEl.style.left = (r.right + 12) + "px";
+    tipEl.style.top = (r.top + r.height / 2) + "px";
+    document.body.appendChild(tipEl);
+  }
+  function tipTarget(t) { var el = t && t.closest ? t.closest("#sb [data-tip]") : null; return el; }
+  document.addEventListener("mouseover", function (e) { var el = tipTarget(e.target); if (el && el !== tipFor) showTip(el); else if (!el && tipFor) hideTip(); });
+  document.addEventListener("focusin", function (e) { var el = tipTarget(e.target); if (el) showTip(el); });
+  document.addEventListener("focusout", hideTip);
+  document.addEventListener("click", function (e) { if (tipTarget(e.target)) hideTip(); }, true);
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") hideTip(); });
+  var nv = $("#nav"); if (nv) nv.addEventListener("scroll", hideTip, { passive: true });
+  window.addEventListener("resize", hideTip);
   document.addEventListener("keydown", function (e) {
     if (e.key !== "[" || e.ctrlKey || e.metaKey || e.altKey) return;
     var a = document.activeElement;

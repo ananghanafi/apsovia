@@ -84,19 +84,17 @@ html.sb-c .ng{margin:10px 10px;height:1px;background:rgba(255,255,255,.16)}
 html.sb-c .sf{flex-direction:column;gap:6px;align-items:center;text-align:center}
 html.sb-c .sf-clk{text-align:center!important}html.sb-c #clk{font-size:13px!important}html.sb-c #cd{display:none}
 html.sb-c .fly{left:86px!important}
-/* tooltips when collapsed */
-html.sb-c nav button[data-tip]:hover::after,html.sb-c nav button[data-tip]:focus-visible::after,html.sb-c .sb-tg:hover::after,html.sb-c .sb-tg:focus-visible::after{
-  content:attr(data-tip);position:absolute;left:calc(100% + 14px);top:50%;transform:translateY(-50%);white-space:pre;z-index:50;
-  padding:6px 10px;border-radius:8px;background:#0E1630;color:#fff;font-size:13px;font-weight:500;box-shadow:0 6px 18px rgba(0,0,0,.25);pointer-events:none}
+/* sidebar tooltips: one floating element on <body> (app.js), so the scrolling menu cannot clip it */
+.sbtip{position:fixed;z-index:200;transform:translateY(-50%);white-space:pre;pointer-events:none;padding:6px 10px;border-radius:8px;
+  background:#0E1630;color:#fff;font-size:13px;font-weight:500;line-height:1.3;box-shadow:0 6px 18px rgba(0,0,0,.25)}
+.sbtip::before{content:"";position:absolute;left:-5px;top:50%;margin-top:-5px;border:5px solid transparent;border-left:0;border-right-color:#0E1630}
 html.sb-c .sb-tg{position:relative;margin-left:0}
-html.sb-c .sb-tg:hover::after,html.sb-c .sb-tg:focus-visible::after{content:"Expand sidebar  ["}
 @media (max-width:800px){
   aside{align-self:stretch}
   html.sb-c aside{width:auto;padding:14px}
   html.sb-c .brand{flex-direction:row}
   html.sb-c .sb-txt{position:static;width:auto;height:auto;clip:auto;overflow:visible}
   html.sb-c #nav,html.sb-c .sf{display:none}
-  html.sb-c nav button[data-tip]::after,html.sb-c .sb-tg::after{display:none}
   .sb-tg .ic-chev{transform:rotate(90deg)}
 }
 @media (prefers-reduced-motion:reduce){aside,.sb-tg svg{transition:none}}
