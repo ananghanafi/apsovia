@@ -377,11 +377,23 @@
   }
   /* ---------------- table pager: rows 5/10/25/50 + page numbers (all tables except the dashboard) ---------------- */
   var PER = [5, 10, 25, 50];
+  /* the Rows selector sits beside the card's other filters (the filter bar above the table), when there is one */
+  function placeRows(bar, wrap, idx) {
+    var lbl = bar.querySelector(".pgr"); if (!lbl) return;
+    var card = wrap.closest(".card") || wrap.parentNode, fb = null;
+    $$(".fb", card).forEach(function (f) {
+      if (!f.closest(".pgx") && (f.compareDocumentPosition(wrap) & Node.DOCUMENT_POSITION_FOLLOWING)) fb = f;
+    });
+    if (!fb) return;
+    $$('.pgr[data-for="' + idx + '"]', fb).forEach(function (o) { o.parentNode.removeChild(o); });
+    lbl.setAttribute("data-for", idx); lbl.classList.add("in-fb");
+    fb.appendChild(lbl);
+  }
   function pageTables() {
     if (document.body.dataset.tab === "dashboard") return;
     $$("#v .tbl > table").forEach(function (tb, idx) {
       var wrap = tb.parentNode, nx = wrap.nextElementSibling;
-      if (nx && nx.classList.contains("pgx") && nx.hasAttribute("data-server")) return;
+      if (nx && nx.classList.contains("pgx") && nx.hasAttribute("data-server")) { placeRows(nx, wrap, idx); return; }
       var rows = Array.prototype.filter.call(tb.rows, function (r) { return !r.querySelector("th"); });
       if (nx && nx.classList.contains("pgx")) nx.parentNode.removeChild(nx);
       var key = "pg:" + location.pathname + ":" + idx, st = {};
@@ -404,7 +416,8 @@
         bar.innerHTML = '<label class="pgr">Rows <select aria-label="Rows per page">' +
           PER.map(function (n) { return "<option" + (n === per ? " selected" : "") + ">" + n + "</option>"; }).join("") + "</select></label>";
         bar.querySelector("select").onchange = function () { per = +this.value; cur = 1; draw(); };
-        var nav = document.createElement("nav"); nav.className = "pgn"; nav.setAttribute("aria-label", "Pages");
+        placeRows(bar, wrap, idx);
+        var nav = document.createElement("div"); nav.className = "pgn"; nav.setAttribute("role", "navigation"); nav.setAttribute("aria-label", "Pages");
         nav.appendChild(btn("‹", cur > 1 ? cur - 1 : 0, "", "Previous page"));
         var last = 0;
         for (var i = 1; i <= np; i++) {
