@@ -28,6 +28,7 @@ urlpatterns = [
     path("assets/import/", v.assets_import, name="assets_import"),
     path("assets/csv/", v.assets_csv, name="assets_csv"),
     path("vuln/", v.vuln, name="vuln"),
+    path("vuln/import/", v.vuln_import, name="vuln_import"),
     path("intel/", v.intel, name="intel"),
     path("risk/", v.risk, name="risk"),
     path("mitre/", v.mitre, name="mitre"),

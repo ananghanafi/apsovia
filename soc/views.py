@@ -867,7 +867,9 @@ def vuln(request):
         c.cls = "st-ok" if c.status == 2 else "st-par" if c.status else "st-gap"
         c.stn = Vulnerability.STATUS[c.status]
     hist = ScanRun.objects.all()[:4]
-    return page(request, "vuln", op=len(op), cr=sum(1 for c in op if c.cvss >= 9), kv=sum(1 for c in op if c.kev),
+    from soc.models import Asset
+    return page(request, "vuln", assets=list(Asset.objects.values_list("name", flat=True)),
+                imp=request.session.pop("vuln_import", None), can_edit=not rbac.can_action(request.user, "vuln_add"), op=len(op), cr=sum(1 for c in op if c.cvss >= 9), kv=sum(1 for c in op if c.kev),
                 pc=round(sum(1 for c in allv if c.status == 2) / len(allv) * 100) if allv else None, page_obj=pg, sc=sc, prog=prog,
                 hist=hist, last=hist[0].t if hist else None, scheds=SCAN_SCHEDULES,
                 refresh=1 if sc.get("run") else 0)
@@ -1268,8 +1270,52 @@ def a_unb(r, d):
         raise Msg("IP is not in the blocklist")
     return local_only(f"IP {d['a']} unblocked", "firewall")
 
+def vuln_import(request):
+    from soc import vulns as VU
+    if request.method != "POST":
+        return redirect("vuln")
+    why = rbac.can_action(request.user, "vuln_add")
+    if why:
+        return HttpResponse(why, status=403)
+    f = request.FILES.get("f")
+    if not f:
+        res = {"err": "Choose a report file first."}
+    else:
+        res = VU.import_file(f.read(), f.name)
+        if not res.get("err"):
+            E.aud(f"Vulnerability report imported ({res['tool']}, {res['file']}): {res['hosts']} host(s), {res['new']} new, "
+                  f"{res['reopened']} reopened, {res['resolved']} fixed, {len(res['p']) + res['more']} row(s) rejected", target="vuln")
+    request.session["vuln_import"] = res
+    return redirect("vuln")
+
+
+def a_vuln_add(r, d):
+    from soc import vulns as VU
+    f, errors = VU.clean(d, VU.asset_index())
+    if errors:
+        raise Msg("; ".join(errors[:3]))
+    if Vulnerability.objects.filter(cve=f["cve"], asset=f["asset"], status__lt=2).exists():
+        raise Msg(f"{f['cve']} is already open on {f['asset']}")
+    v = Vulnerability.objects.filter(cve=f["cve"], asset=f["asset"]).first() or Vulnerability(cve=f["cve"], asset=f["asset"])
+    v.component, v.cvss, v.kev, v.status, v.patched_at, v.found_at, v.source = f["component"], f["cvss"], f["kev"], 0, None, timezone.now(), "manual"
+    v.save()
+    E.aud(f"Vulnerability added by hand: {v.cve} on {v.asset} (CVSS {v.cvss}{', KEV' if v.kev else ''})", target=v.asset)
+    return {"flash": f"{v.cve} added on {v.asset}", "redirect": reverse("vuln")}
+
+
+def a_vuln_del(r, d):
+    v = Vulnerability.objects.filter(pk=_int_param_value(d.get("a"))).first()
+    if not v:
+        raise Msg("Finding not found")
+    E.aud(f"Vulnerability finding deleted: {v.cve} on {v.asset}", target=v.asset)
+    v.delete()
+    return {"flash": f"{v.cve} on {v.asset} deleted", "redirect": reverse("vuln")}
+
+
 def a_patch(r, d):
-    c = Vulnerability.objects.get(cve=d["a"])
+    c = Vulnerability.objects.filter(pk=_int_param_value(d.get("a"))).first()
+    if not c:
+        raise Msg("Finding not found")
     if c.status < 2:
         c.status += 1
         if c.status == 2:

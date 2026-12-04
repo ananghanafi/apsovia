@@ -248,7 +248,7 @@ class IOCFeed(models.Model):
 
 class Vulnerability(models.Model):
     STATUS = ["Open", "Patching", "Patched"]
-    cve = models.CharField(max_length=32, unique=True)
+    cve = models.CharField(max_length=32)
     component = models.CharField(max_length=128)
     cvss = models.FloatField()
     asset = models.CharField(max_length=64)
@@ -256,15 +256,19 @@ class Vulnerability(models.Model):
     status = models.PositiveSmallIntegerField(default=0)
     found_at = models.DateTimeField(default=timezone.now)
     patched_at = models.DateTimeField(null=True, blank=True)
+    source = models.CharField(max_length=32, blank=True)  # "manual", "OpenVAS", "Nessus", "Trivy", "CSV" or "" (demo)
 
     class Meta:
         ordering = ["-cvss", "cve"]
+        constraints = [models.UniqueConstraint(fields=["cve", "asset"], name="vuln_cve_asset")]
 
 
 class ScanRun(models.Model):
     t = models.DateTimeField(default=timezone.now)
     found = models.IntegerField(default=0)
     duration = models.CharField(max_length=16)
+    coverage = models.IntegerField(default=0)  # hosts in the scan
+    source = models.CharField(max_length=80, blank=True)  # tool + file name for imports
 
     class Meta:
         ordering = ["-t"]

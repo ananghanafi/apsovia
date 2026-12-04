@@ -6,7 +6,7 @@ PAGE_RES = {
     "dashboard": "SIEM", "flow": "SIEM", "events": "SIEM", "engine": "SIEM", "siem": "SIEM", "threat": "SIEM",
     "intel": "SIEM", "mitre": "SIEM", "sources": "SIEM", "assets": "SIEM", "assets_import": "SIEM", "assets_csv": "SIEM",
     "alerts": "Alert", "cases": "Alert", "resp": "Alert", "verify": "Alert", "ir": "Alert", "notifications": "Alert",
-    "fw": "Firewall", "dlp": "DLP", "vuln": "Vuln", "iam": "IAM",
+    "fw": "Firewall", "dlp": "DLP", "vuln": "Vuln", "vuln_import": "Vuln", "iam": "IAM",
     "risk": "Audit", "std": "Audit", "audit": "Audit", "audit_export": "Audit", "notifications_log": "Audit",
 }
 TAB_RES = dict(PAGE_RES, std0="Audit", std1="Audit", std2="Audit", std3="Audit")
@@ -18,7 +18,7 @@ _A = {
     ("Alert", "R"): "nall nread",
     ("Alert", "LEAD"): "apv rej rauto obs_toggle breaker_reset",
     ("Firewall", "W"): "blkip unb fwt ips ddon ddoff",
-    ("Vuln", "W"): "patch scan scs asset_save asset_del asset_prot",
+    ("Vuln", "W"): "patch scan scs vuln_add vuln_del asset_save asset_del asset_prot",
     ("IAM", "W"): "mfa revoke susp term pol acct_role acct_lead acct_susp acct_mfareset acct_pwreset acct_endall acct_end acct_new acct_del acct_reqdone acct_rs_cancel acct_rs_apply prot_save",
     ("IAM", "R"): "zt",
     ("DLP", "W"): "dlpa dlpt rot",
