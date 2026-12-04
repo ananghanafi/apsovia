@@ -25,6 +25,7 @@ _A = {
     ("DLP", "R"): "dlpscan",
     ("SIEM", "W"): "rule sim rand sim_toggle src_add src_toggle src_token src_del",
     ("SIEM", "R"): "look",
+    ("Audit", "GOV"): "risk_save risk_del ctl_save",
 }
 ACTION_RULE = {k: rl for rl, ks in _A.items() for k in ks.split()}
 
@@ -59,6 +60,9 @@ def can_action(user, key):
     if rule is None:
         return "This action is not permitted"
     res, need = rule
+    if need == "GOV":  # governance records (risk register, control assessments): Admin or SOC Lead
+        role, lead = role_of(user)
+        return None if role == "Admin" or lead else "Only an Admin or the SOC Lead can change governance records"
     if need == "R":
         return None if can_read(user, res) else f"Your role has no access to {res}"
     if not can_write(user, res):

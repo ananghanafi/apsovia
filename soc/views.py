@@ -917,7 +917,57 @@ def risk(request):
     for r in risks:
         r.lv = lvl(r.score)
     summ = [(v, sum(1 for r in risks if r.lv == v)) for v in ["Critical", "High", "Medium", "Low"]]
-    return page(request, "risk", grid=grid, risks=risks, summ=summ)
+    er = Risk.objects.filter(code=request.GET.get("e", "")).first()
+    from soc.models import Asset
+    owners = sorted({o for o in Asset.objects.values_list("owner", flat=True) if o} | {r.owner for r in risks if r.owner})
+    return page(request, "risk", grid=grid, risks=risks, summ=summ, er=er, treatments=RISK_TREAT, owners=owners,
+                controls=[c[0] for c in C.COMP[0][1]], can_edit=not rbac.can_action(request.user, "risk_save"))
+
+
+RISK_TREAT = ["Mitigate", "Accept", "Transfer", "Avoid"]
+
+
+def a_risk_save(r, d):
+    errs = []
+    title = (d.get("title") or "").strip()[:200]
+    if not title:
+        errs.append("Describe the risk")
+    try:
+        li, im = int(d.get("l")), int(d.get("im"))
+        if not (1 <= li <= 5 and 1 <= im <= 5):
+            raise ValueError
+    except (TypeError, ValueError):
+        errs.append("Likelihood and impact must be 1 to 5")
+    tr = d.get("tr") if d.get("tr") in RISK_TREAT else None
+    if not tr:
+        errs.append("Choose a treatment")
+    try:
+        pr = int(d.get("pr") or 0)
+        if not 0 <= pr <= 100:
+            raise ValueError
+    except ValueError:
+        errs.append("Progress must be 0 to 100")
+    if errs:
+        raise Msg("; ".join(errs))
+    x = Risk.objects.filter(code=d.get("a") or "").first()
+    new = x is None
+    if new:
+        nums = [int(c[2:]) for c in Risk.objects.values_list("code", flat=True) if c[2:].isdigit()]
+        x = Risk(code="R-%02d" % (max(nums, default=0) + 1))
+    x.title, x.likelihood, x.impact, x.treatment, x.progress = title, li, im, tr, pr
+    x.control, x.owner = (d.get("ctl") or "").strip()[:128], (d.get("own") or "").strip()[:64]
+    x.save()
+    E.aud(f"Risk {x.code} {'added' if new else 'updated'}: {x.title} (L{li} × I{im} = {li * im}, {tr}, {pr}%)", target=x.code)
+    return {"flash": f"{x.code} {'added' if new else 'saved'}", "redirect": reverse("risk")}
+
+
+def a_risk_del(r, d):
+    x = Risk.objects.filter(code=d.get("a") or "").first()
+    if not x:
+        raise Msg("Risk not found")
+    E.aud(f"Risk {x.code} deleted: {x.title}", target=x.code)
+    x.delete()
+    return {"flash": f"{x.code} deleted", "redirect": reverse("risk")}
 
 
 # ====================================================================== MITRE
@@ -976,13 +1026,38 @@ def std(request, i):
     if i not in range(4):
         raise Http404
     name, ctrls = C.COMP[i]
-    if settings.DEMO_MODE:  # illustrative baseline, clearly labelled as such
-        p = round(sum(c[1] for c in ctrls) / (len(ctrls) * 2) * 100)
-        items = [{"n": c[0], "cls": C.COMP_CLASS[c[1]], "l": C.COMP_LABEL[c[1]]} for c in ctrls]
-    else:  # no assessment has been recorded: say so instead of showing invented scores
-        p = None
-        items = [{"n": c[0], "cls": "par", "l": "Not assessed"} for c in ctrls]
-    return page(request, f"std{i}", tpl="std", name=name, p=p, items=items, ev=comp_ev(C.STDEV[i]))
+    rec = Setting.get("comp", {}).get(str(i), {})
+    items = []
+    for k, (cn, base) in enumerate(ctrls):
+        a = rec.get(cn)
+        if a:
+            a = dict(a, atd=datetime.fromisoformat(a["at"]))
+        s = a["s"] if a else (base if settings.DEMO_MODE else None)  # demo keeps its labelled illustrative baseline
+        items.append({"k": k, "n": cn, "s": s, "cls": C.COMP_CLASS[s] if s is not None else "par",
+                      "l": C.COMP_LABEL[s] if s is not None else "Not assessed", "a": a})
+    done = [x["s"] for x in items if x["s"] is not None]
+    p = round(sum(done) / (len(done) * 2) * 100) if done else None
+    return page(request, f"std{i}", tpl="std", name=name, p=p, items=items, ev=comp_ev(C.STDEV[i]), si=i,
+                n_done=sum(1 for x in items if x["a"]), labels=list(enumerate(C.COMP_LABEL)),
+                can_edit=not rbac.can_action(request.user, "ctl_save"))
+
+
+def a_ctl_save(r, d):
+    try:
+        i, k, s = int(d.get("a")), int(d.get("v")), int(d.get("s"))
+        cn = C.COMP[i][1][k][0]
+        if s not in (0, 1, 2):
+            raise ValueError
+    except (TypeError, ValueError, IndexError):
+        raise Msg("Unknown control or status")
+    ev = (d.get("ev") or "").strip()[:500]
+    if s > 0 and not ev:
+        raise Msg("Write the evidence: what shows this control is in place (document, setting, report)")
+    allr = Setting.get("comp", {})
+    allr.setdefault(str(i), {})[cn] = {"s": s, "ev": ev, "by": r.user.username, "at": timezone.now().isoformat()}
+    Setting.put("comp", allr)
+    E.aud(f"Control assessed ({C.COMP[i][0]}): {cn} = {C.COMP_LABEL[s]}" + (f"; evidence: {ev[:150]}" if ev else ""), target=cn)
+    return {"flash": f"{cn}: {C.COMP_LABEL[s]}", "redirect": reverse("std", args=[i])}
 
 
 # ====================================================================== playbook
