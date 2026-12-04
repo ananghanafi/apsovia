@@ -109,6 +109,7 @@ class Incident(models.Model):
 
     reopened = models.PositiveSmallIntegerField(default=0)
     origin = models.CharField(max_length=10, choices=ORIGINS, default="simulated")
+    pb = models.CharField(max_length=16, blank=True)  # catalog.PB key; "" = the older generic task list
 
     class Meta:
         ordering = ["-created"]
@@ -161,6 +162,12 @@ class IncidentTask(models.Model):
     phase = models.PositiveSmallIntegerField()
     name = models.CharField(max_length=128)
     done = models.BooleanField(default=False)
+    kind = models.CharField(max_length=8, default="man")  # auto | act | man (catalog.PB)
+    key = models.CharField(max_length=16, blank=True)     # evidence check or response action
+    sla = models.PositiveIntegerField(default=0)          # minutes after the incident was created (Critical/High)
+    by = models.CharField(max_length=150, blank=True)
+    at = models.DateTimeField(null=True, blank=True)
+    note = models.CharField(max_length=500, blank=True)
 
     class Meta:
         ordering = ["order"]

@@ -526,23 +526,67 @@ def tl(inc, ty, tx, by="System", t=None):
     Incident.objects.filter(pk=inc.pk).update(updated=now())
 
 
-def mk_tasks(inc, st=0, part=0):
+def mk_tasks(inc, st=0, part=0, start=0):
+    """Create the incident's checklist: its playbook's steps, or the older generic list when it has none."""
+    steps = C.PB[inc.pb]["steps"] if inc.pb in C.PB else [[p, name, "man", 0, ""] for p, name in C.TSK]
     c, objs = {}, []
-    for k, (p, name) in enumerate(C.TSK):
+    for k, (p, name, kind, sla, key) in enumerate(steps):
         c[p] = c.get(p, 0) + 1
         done = p < st or (p == st and c[p] <= part)
-        objs.append(IncidentTask(incident=inc, order=k, phase=p, name=name, done=done))
+        objs.append(IncidentTask(incident=inc, order=start + k, phase=p, name=name, done=done, kind=kind, key=key, sla=sla,
+                                 by="System" if done else "", at=inc.created if done else None))
     IncidentTask.objects.bulk_create(objs)
 
 
+def pb_for(alert=None):
+    """Playbook key for an incident opened from this alert (its detection method), else the general one."""
+    return C.PB_BY_METHOD.get(getattr(alert, "method", None), "gen")
+
+
+def _evidence(i, key, n):
+    """(passed, evidence text) for an automatic playbook step, from data APSOVIA already holds."""
+    al = list(i.alerts.all().order_by("t"))
+    if key == "alerts":
+        return bool(al), f"{len(al)} alert(s) linked: " + ", ".join(a.code for a in al[:5])
+    if key == "iocs":
+        return bool(i.iocs), "IOCs recorded: " + ", ".join(o["v"] for o in i.iocs[:5])
+    if key == "blocked":
+        ips = [o["v"] for o in i.iocs if o["t"] == "IP"]
+        return bool(ips) and all(is_bl(x) for x in ips), f"{len(ips)} IOC IP(s) on the blocklist"
+    if key == "isolated":
+        hs = set(Host.objects.filter(name__in=i.assets, isolated=True).values_list("name", flat=True))
+        return bool(i.assets) and hs >= set(i.assets), f"Isolated: {', '.join(sorted(hs)) or 'none'}"
+    if key == "quiet":
+        last = al[-1].t if al else i.created
+        return n - last >= timedelta(minutes=30) and i.stage >= 2, f"Last related alert {last:%d/%m %H:%M}; none since"
+    if key == "pir":
+        return bool(i.pir), "Post-incident review saved in Security Incident"
+    return False, ""
+
+
+def pb_check(n, incidents=None):
+    """Tick automatic playbook steps whose evidence is present. Returns the number ticked."""
+    c = 0
+    for i in incidents if incidents is not None else Incident.objects.filter(stage__lt=5).exclude(pb=""):
+        for t in i.tasks.filter(kind="auto", done=False):
+            ok, ev = _evidence(i, t.key, n)
+            if ok:
+                t.done, t.by, t.at, t.note = True, "System", n, ev[:500]
+                t.save(update_fields=["done", "by", "at", "note"])
+                tl(i, "act", f"Playbook step done automatically: {t.name} ({ev[:200]})")
+                c += 1
+    return c
+
+
 def new_inc(title, sev, owner=C.OWN[0], auto=False, ack=None, assets=None, iocs=None, tech=None, code=None,
-            st=0, part=0, created=None, impact=None, closed=None, pir=None, b_resp=False, timeline=None, origin="simulated"):
+            st=0, part=0, created=None, impact=None, closed=None, pir=None, b_resp=False, timeline=None, origin="simulated", pb=""):
     if not code:
         code = "INC-%d" % Counter.next("inc", 5000)
     assets = assets or []
     inc = Incident.objects.create(code=code, title=title, sev=sev, stage=st, owner=owner, created=created or now(), ack=ack,
                                   closed=closed, assets=assets, iocs=iocs or [], tech=tech or [], auto=auto, pir=pir, b_resp=b_resp,
-                                  impact=impact or {"u": "—", "s": len(assets), "d": "Not yet assessed"}, origin=origin)
+                                  impact=impact or {"u": "—", "s": len(assets), "d": "Not yet assessed"}, origin=origin,
+                                  pb=pb if pb in C.PB else "")
     mk_tasks(inc, st, part)
     if timeline:
         TimelineEntry.objects.bulk_create([TimelineEntry(incident=inc, t=now() - timedelta(minutes=m), ty=ty, by=by, tx=tx) for m, ty, by, tx in timeline])
@@ -557,8 +601,14 @@ def dues(i):
                 rt=timedelta(minutes=d[0]), st=timedelta(minutes=d[1]))
 
 
-def done_task(i, prefix):
+DONE_KEY = {"Block IOC": "blk", "Isolate": "iso", "Revoke session": "cred"}
+
+
+def done_task(i, prefix, by="System"):
+    """A response ran: tick the generic task with this name and the playbook step for the same action."""
     IncidentTask.objects.filter(incident=i, name__startswith=prefix).update(done=True)
+    if DONE_KEY.get(prefix):
+        IncidentTask.objects.filter(incident=i, kind="act", key=DONE_KEY[prefix], done=False).update(done=True, by=by, at=now())
 
 
 def link_ra(a):
@@ -603,7 +653,7 @@ def inc_ingest(a, flashes):
             notify_critical(op, a)
     else:  # every High/Critical alert without an open correlated incident gets one (deterministic)
         n = new_inc(a.title, sv, auto=True, assets=[a.asset], iocs=[{"t": "IP", "v": a.ip}], tech=[a.technique],
-                    origin=a.origin)
+                    origin=a.origin, pb=pb_for(a))
         a.incident = n
         a.save(update_fields=["incident"])
         link_ra(a)
@@ -906,6 +956,7 @@ def tick(live=True, demo=True):
     ctx = run_engine(n)
     resp_tick(n)
     inc_sla(n, ctx["flashes"])
+    pb_check(n)
     if demo:
         inc_sim()
     scan_tick(n, ctx["flashes"], demo)

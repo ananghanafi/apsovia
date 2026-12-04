@@ -132,3 +132,21 @@ def page_range(pg):
     """Elided page numbers for the pager: 1 2 3 … 9 (None marks a gap)."""
     return [None if x == pg.paginator.ELLIPSIS else x
             for x in pg.paginator.get_elided_page_range(pg.number, on_each_side=1, on_ends=1)]
+
+
+@register.filter
+def dur(td):
+    """timedelta -> '2h 05m' / '12m' / '3d 4h' (playbook SLA countdowns)."""
+    if td is None:
+        return ""
+    m = int(td.total_seconds() // 60)
+    if m >= 1440:
+        return f"{m // 1440}d {m % 1440 // 60}h"
+    return f"{m // 60}h {m % 60:02d}m" if m >= 60 else f"{m}m"
+
+
+@register.filter
+def mins(m):
+    """SLA minutes -> '15 min' / '4 h' / '5 days'."""
+    m = int(m or 0)
+    return f"{m // 1440} days" if m >= 1440 else f"{m // 60} h" if m >= 60 else f"{m} min"

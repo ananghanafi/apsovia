@@ -197,3 +197,63 @@ VERIFY_SECONDS = 25
 GRACE_SECONDS = 8
 PRIV = ["admin", "root", "rina"]
 ATKEV = {"login_failed", "login_success", "waf_sqli", "waf_web", "port_scan", "ips_alert", "mail_phish", "fw_deny"}
+
+
+# ---------------------------------------------------------------- incident playbooks
+# Step: [phase (IST index), text, kind, SLA minutes for Critical/High, key]
+#   kind "auto": ticked by the system when the evidence check `key` passes (see engine.pb_check)
+#   kind "act":  a button that runs response `key` (blk = block IOC IPs, iso = isolate assets, cred = record credential reset)
+#   kind "man":  done by a person; a note is required
+# Medium incidents get twice the SLA time, Low four times.
+PB_SLA_F = {"Critical": 1, "High": 1, "Medium": 2, "Low": 4}
+PB_KINDS = {"auto": "Auto-evidence", "act": "Action", "man": "Manual + note"}
+PB_ACT = {"blk": "Block IOC IPs", "iso": "Isolate affected assets", "cred": "Record credential reset"}
+_PIR = [4, "Post-incident review (lessons learned)", "auto", 7200, "pir"]
+_QUIET = [3, "No new related alert for 30 minutes", "auto", 480, "quiet"]
+PB = {
+    "brute": dict(t="Brute force / password attack", m=0, d="Many failed logins, sometimes followed by a success.", steps=[
+        [0, "Alert evidence linked to the incident", "auto", 15, "alerts"], [0, "Confirm with the account owner whether it was them", "man", 30, ""],
+        [1, "Block the source IP", "act", 60, "blk"], [1, "Reset the password and require MFA", "act", 60, "cred"],
+        [2, "Review what the account did after the login", "man", 240, ""], _QUIET, _PIR]),
+    "sqli": dict(t="SQL injection", m=1, d="Injection payloads against a web application or API.", steps=[
+        [0, "Alert evidence linked to the incident", "auto", 15, "alerts"], [0, "Attacker IOCs recorded", "auto", 30, "iocs"],
+        [1, "Block the attacker IP", "act", 60, "blk"], [1, "Tighten the WAF rule for the payload", "man", 60, ""],
+        [2, "Fix the query (parameterised) and patch the application", "man", 1440, ""], _QUIET, _PIR]),
+    "web": dict(t="Web application attack", m=2, d="XSS, path traversal or remote code execution attempts.", steps=[
+        [0, "Alert evidence linked to the incident", "auto", 15, "alerts"], [0, "Attacker IOCs recorded", "auto", 30, "iocs"],
+        [1, "Block the attacker IP", "act", 60, "blk"], [1, "Isolate the web server if code ran on it", "act", 120, "iso"],
+        [2, "Patch the component and check for webshells", "man", 1440, ""], _QUIET, _PIR]),
+    "scan": dict(t="Port scan / reconnaissance", m=3, d="Sweeps across ports or hosts, sometimes followed by an exploit.", steps=[
+        [0, "Alert evidence linked to the incident", "auto", 15, "alerts"], [0, "Check whether the source is internal", "man", 30, ""],
+        [1, "Block the scanning IP", "act", 60, "blk"], [2, "Close or restrict the exposed services", "man", 1440, ""], _QUIET, _PIR]),
+    "ddos": dict(t="DoS / DDoS", m=4, d="Traffic floods that exhaust a service.", steps=[
+        [0, "Alert evidence linked to the incident", "auto", 15, "alerts"], [1, "Enable mitigation at the CDN / ISP", "man", 30, ""],
+        [1, "Block the top source IPs", "act", 60, "blk"], [3, "Confirm the service responds normally", "man", 240, ""], _QUIET, _PIR]),
+    "malware": dict(t="Malware / ransomware", m=5, d="Malicious files, mass encryption, ransom notes.", steps=[
+        [0, "Alert evidence linked to the incident", "auto", 15, "alerts"], [0, "IOCs (hashes, C2 IPs) recorded", "auto", 30, "iocs"],
+        [1, "Isolate the infected hosts", "act", 60, "iso"], [1, "Block the C2 IPs", "act", 60, "blk"],
+        [1, "Confirm the infected hosts are isolated", "auto", 90, "isolated"],
+        [2, "Remove the malware or rebuild the hosts", "man", 240, ""], [2, "Reset credentials used on the infected hosts", "act", 240, "cred"],
+        [3, "Restore files from the last clean backup", "man", 480, ""], _QUIET, _PIR]),
+    "account": dict(t="Account takeover", m=6, d="Logins from unusual places, impossible travel, privilege misuse.", steps=[
+        [0, "Alert evidence linked to the incident", "auto", 15, "alerts"], [0, "Contact the user by phone or in person", "man", 30, ""],
+        [1, "End sessions and reset the credentials", "act", 60, "cred"], [1, "Block the attacker IP", "act", 60, "blk"],
+        [2, "Review what was accessed during the takeover", "man", 240, ""], _QUIET, _PIR]),
+    "mitm": dict(t="Sniffing / man-in-the-middle", m=7, d="ARP or DNS spoofing, rogue access points.", steps=[
+        [0, "Alert evidence linked to the incident", "auto", 15, "alerts"], [1, "Isolate the rogue or affected host", "act", 60, "iso"],
+        [2, "Check ARP / DNS tables and switch ports", "man", 240, ""], [2, "Reset credentials that crossed the network", "act", 240, "cred"],
+        _QUIET, _PIR]),
+    "phish": dict(t="Phishing", m=8, d="Malicious attachments or credential-harvest links.", steps=[
+        [0, "Alert evidence linked to the incident", "auto", 15, "alerts"], [0, "Find the recipients who clicked or replied", "man", 60, ""],
+        [1, "Block the sender / link IP", "act", 60, "blk"], [1, "Reset credentials of users who entered them", "act", 120, "cred"],
+        [2, "Remove the email from all mailboxes", "man", 240, ""], _PIR]),
+    "evasion": dict(t="Security evasion / log tampering", m=9, d="Logs cleared, agents stopped, auditing disabled.", steps=[
+        [0, "Alert evidence linked to the incident", "auto", 15, "alerts"], [1, "Isolate the host", "act", 60, "iso"],
+        [2, "Restore logging and the security agent; note the gap", "man", 240, ""], [2, "Reset credentials used on the host", "act", 240, "cred"],
+        _QUIET, _PIR]),
+    "gen": dict(t="General incident", m=None, d="For incidents created by hand with no matching detection rule.", steps=[
+        [0, "Describe what was reported and by whom", "man", 60, ""], [0, "Identify the affected assets and accounts", "man", 120, ""],
+        [1, "Contain: isolate, block or disable what is affected", "man", 240, ""], [3, "Recover and confirm normal operation", "man", 1440, ""],
+        _PIR]),
+}
+PB_BY_METHOD = {v["m"]: k for k, v in PB.items() if v["m"] is not None}

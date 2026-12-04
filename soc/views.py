@@ -513,7 +513,7 @@ def cases(request):
         for e in i.timeline.all()[:6]:
             feed.append((i, e))
     feed.sort(key=lambda x: x[1].t, reverse=True)
-    return page(request, "cases", ifs=ifs, lst=lst, act=len(act), cr=cr, br=br,
+    return page(request, "cases", pbs=[(k, v["t"]) for k, v in C.PB.items()], ifs=ifs, lst=lst, act=len(act), cr=cr, br=br,
                 mtta=(E.fm(ma) if ma else "—") + " / " + (E.fm(mr) if mr else "—"), cur=cur, det=det, feed=feed[:9],
                 sevn_rev=list(reversed(C.SEVN)))
 
@@ -986,10 +986,86 @@ def std(request, i):
 
 
 # ====================================================================== playbook
+def _pb_steps(i, n):
+    f = C.PB_SLA_F.get(i.sev, 1)
+    out = []
+    for t in i.tasks.all():
+        t.due = i.created + timedelta(minutes=t.sla * f) if t.sla else None
+        t.late = bool(t.due and not t.done and n > t.due)
+        t.soon = bool(t.due and not t.done and not t.late and t.due - n < timedelta(minutes=15))
+        t.left = abs(t.due - n) if t.due and not t.done else None
+        t.kl = C.PB_KINDS.get(t.kind, "Manual + note")
+        t.phn = C.IST[t.phase]
+        t.al = C.PB_ACT.get(t.key, "")
+        out.append(t)
+    return out
+
+
+def _readiness(n):
+    from django.contrib.auth.models import User
+    from soc import notify
+    from soc.models import Asset, IngestSource
+    srcs = IngestSource.objects.filter(enabled=True)
+    live = srcs.filter(last_seen__gte=n - timedelta(hours=24)).count()
+    assets = Asset.objects.all()
+    no_owner = assets.filter(owner="").count()
+    leads = User.objects.filter(is_active=True, soc__soc_lead=True).count()
+    rules_on = DetectionRule.objects.filter(enabled=True).count()
+    unassigned = Incident.objects.filter(stage__lt=5, owner=C.OWN[0]).count()
+    try:
+        rcpt = len(notify.recipients())
+    except Exception:  # noqa: BLE001 - a broken mail setting should show as a failed check, not break the page
+        rcpt = 0
+    return [
+        ["Log sources sent data in the last 24 h", f"{live} of {srcs.count()} enabled source(s) active", srcs.exists() and live == srcs.count(), "sources"],
+        ["Assets are registered", f"{assets.count()} asset(s) in the inventory", assets.exists(), "assets"],
+        ["Every asset has an owner (PIC)", f"{assets.count() - no_owner} of {assets.count()} have an owner", assets.exists() and not no_owner, "assets"],
+        ["An active SOC Lead exists", f"{leads} SOC Lead(s)", leads > 0, "iam"],
+        ["Escalation email recipients are set", f"{rcpt} recipient(s)", rcpt > 0, "notifications_log"],
+        ["Detection rules are enabled", f"{rules_on} of {len(C.ATK)} rules on", rules_on == len(C.ATK), "engine"],
+        ["Every open incident has an owner", f"{unassigned} unassigned", unassigned == 0, "cases"],
+    ]
+
+
+PB_FILTERS = [("all", "All"), ("crit", "Critical"), ("high", "High"), ("ml", "Medium / Low"), ("late", "Overdue"), ("mine", "Mine")]
+
+
 def ir(request):
-    chk = set(PlaybookCheck.objects.filter(checked=True).values_list("key", flat=True))
-    phases = [{"title": p[0], "items": [{"k": f"{i}-{j}", "t": t, "on": f"{i}-{j}" in chk} for j, t in enumerate(p[1:], 1)]} for i, p in enumerate(C.IR)]
-    return page(request, "ir", phases=phases)
+    n = timezone.now()
+    tab = request.GET.get("tab", "run") if request.GET.get("tab") in ("run", "lib", "rdy") else "run"
+    open_inc = list(Incident.objects.filter(stage__lt=5).prefetch_related("tasks"))
+    E.pb_check(n, [i for i in open_inc if i.pb])
+    me = request.user.username
+    for i in open_inc:
+        i.steps = _pb_steps(i, n)
+        i.ndone = sum(1 for t in i.steps if t.done)
+        i.nlate = sum(1 for t in i.steps if t.late)
+        i.pct = round(i.ndone / len(i.steps) * 100) if i.steps else 0
+        i.nxt = next((t for t in i.steps if not t.done), None)
+        i.pbt = C.PB[i.pb]["t"] if i.pb in C.PB else "Generic checklist"
+        i.stn = C.IST[i.stage]
+    match = {"all": lambda i: True, "crit": lambda i: i.sev == "Critical", "high": lambda i: i.sev == "High",
+             "ml": lambda i: i.sev in ("Medium", "Low"), "late": lambda i: i.nlate > 0, "mine": lambda i: i.owner in (me, C.ME)}
+    flt = request.GET.get("f") if request.GET.get("f") in match else "all"
+    chips = [(k, lbl, sum(1 for i in open_inc if match[k](i))) for k, lbl in PB_FILTERS]
+    lst = sorted((i for i in open_inc if match[flt](i)), key=lambda i: (i.nlate == 0, -C.SEVR.get(i.sev, 0), i.created))
+    cur = next((i for i in lst if i.code == request.GET.get("i")), lst[0] if lst else None)
+    if cur:
+        cur.phases = [{"n": k, "t": C.IST[k], "steps": [t for t in cur.steps if t.phase == k]} for k in range(5)]
+        cur.phases = [p for p in cur.phases if p["steps"]]
+        cur.alerts_ = list(cur.alerts.all().order_by("t")[:3])
+        cur.slaf = C.PB_SLA_F.get(cur.sev, 1)
+    allsteps = [t for i in open_inc for t in i.steps]
+    done = [t for t in allsteps if t.done and t.by]
+    rdy = _readiness(n)
+    lib = [{"k": k, **v, "auto": sum(1 for s in v["steps"] if s[2] != "man"), "rule": C.ATK[v["m"]]["n"] if v["m"] is not None else "Manual (no detection rule)",
+            "used": Incident.objects.filter(pb=k).count(),
+            "rows": [{"ph": C.IST[s[0]], "t": s[1], "kind": s[2], "kl": C.PB_KINDS[s[2]], "sla": s[3], "key": C.PB_ACT.get(s[4], "")} for s in v["steps"]]}
+           for k, v in C.PB.items()]
+    return page(request, "ir", ptab=tab, lst=lst, cur=cur, chips=chips, flt=flt, lib=lib, rdy=rdy, pbs=[(k, v["t"]) for k, v in C.PB.items()],
+                k_active=len(open_inc), k_late=sum(1 for t in allsteps if t.late),
+                k_auto=round(sum(1 for t in done if t.by == "System") / len(done) * 100) if done else None,
+                k_rdy=sum(1 for r in rdy if r[2]), n_rdy=len(rdy), can_edit=not rbac.can_action(request.user, "pbdone"))
 
 
 # ====================================================================== audit log
@@ -1241,7 +1317,8 @@ def a_iso(r, d):
 
 def a_case(r, d):
     a = _alert(d)
-    i = E.new_inc(a.title, a.severity, owner=r.user.username, ack=timezone.now(), assets=[a.asset], iocs=[{"t": "IP", "v": a.ip}], tech=[a.technique])
+    i = E.new_inc(a.title, a.severity, owner=r.user.username, ack=timezone.now(), assets=[a.asset], iocs=[{"t": "IP", "v": a.ip}], tech=[a.technique],
+                  pb=E.pb_for(a))
     a.status, a.incident = "Investigation", i
     a.save(update_fields=["status", "incident"])
     E.link_ra(a)
@@ -1468,7 +1545,8 @@ def a_inew(r, d):
     tt = (d.get("intitle") or "").strip()
     if not tt:
         raise Msg("Enter an incident title")
-    i = E.new_inc(tt[:200], d.get("insev", "Medium") if d.get("insev") in C.SEVN else "Medium", owner=C.ME, ack=timezone.now())
+    i = E.new_inc(tt[:200], d.get("insev", "Medium") if d.get("insev") in C.SEVN else "Medium", owner=C.ME, ack=timezone.now(),
+                  pb=d.get("inpb") if d.get("inpb") in C.PB else "gen")
     E.aud(f"Incident {i.code} created manually")
     return {"flash": f"{i.code} created", "redirect": reverse("cases") + f"?i={i.code}"}
 
@@ -1542,6 +1620,88 @@ def a_icomm(r, d):
                      f"({i.impact.get('d')}); {sent}.", r.user.username)
     E.aud(f"Management update {i.code}; {sent}", target=i.code)
     return f"Management update: {sent}"
+
+def _pb_task(d):
+    t = IncidentTask.objects.select_related("incident").filter(pk=_int_param_value(d.get("a"))).first()
+    if not t:
+        raise Msg("Playbook step not found")
+    if t.incident.stage == 5:
+        raise Msg("The incident is closed")
+    return t
+
+
+def _pb_mark(t, who, note):
+    t.done, t.by, t.at, t.note = True, who, timezone.now(), note[:500]
+    t.save(update_fields=["done", "by", "at", "note"])
+    E.tl(t.incident, "act", f"Playbook step done: {t.name}" + (f" ({note[:300]})" if note else ""), who)
+    E.aud(f"{t.incident.code}: playbook step done: {t.name}", target=t.incident.code)
+
+
+def a_pbdone(r, d):
+    t = _pb_task(d)
+    note = (d.get("note") or "").strip()
+    if not note:
+        raise Msg("Write what was done: the note goes to the incident timeline and the audit log")
+    _pb_mark(t, r.user.username, note)
+    return {"flash": "Step done · written to the audit log", "redirect": reverse("ir") + f"?i={t.incident.code}"}
+
+
+def a_pbact(r, d):
+    t = _pb_task(d)
+    i, q = t.incident, {"i": t.incident.code}
+    if t.key == "blk":
+        if not any(o["t"] == "IP" for o in i.iocs):
+            raise Msg("This incident has no IOC IP to block")
+        msg = a_iblkall(r, q)
+    elif t.key == "iso":
+        if not i.assets:
+            raise Msg("This incident has no affected asset to isolate")
+        out = []
+        for k in range(len(i.assets)):
+            try:
+                out.append(a_iiso(r, dict(q, a=k)))
+            except Msg as m:
+                out.append(str(m))
+        msg = "; ".join(out)
+    elif t.key == "cred":
+        msg = a_icred(r, q)
+    else:
+        raise Msg("This step has no action button")
+    t.refresh_from_db()
+    if not t.done:
+        _pb_mark(t, r.user.username, msg or "")
+    else:
+        IncidentTask.objects.filter(pk=t.pk).update(by=r.user.username, note=(msg or "")[:500])
+    return {"flash": msg or "Done", "redirect": reverse("ir") + f"?i={i.code}"}
+
+
+def a_pbchk(r, d):
+    t = _pb_task(d)
+    E.pb_check(timezone.now(), [t.incident])
+    t.refresh_from_db()
+    if not t.done:
+        _, ev = E._evidence(t.incident, t.key, timezone.now())
+        raise Msg(f"Evidence not there yet: {ev or 'nothing found'}. It ticks itself once it is.")
+    return {"flash": "Evidence found, step ticked", "redirect": reverse("ir") + f"?i={t.incident.code}"}
+
+
+def a_pbsw(r, d):
+    i = _inc(d)
+    k = d.get("v")
+    if k not in C.PB:
+        raise Msg("Unknown playbook")
+    if i.stage == 5:
+        raise Msg("The incident is closed")
+    old = C.PB[i.pb]["t"] if i.pb in C.PB else "generic checklist"
+    i.tasks.filter(done=False).delete()
+    start = (i.tasks.order_by("-order").values_list("order", flat=True).first() or 0) + 1
+    i.pb = k
+    i.save(update_fields=["pb"])
+    E.mk_tasks(i, start=start)
+    E.tl(i, "act", f"Playbook switched from {old} to {C.PB[k]['t']}; completed steps kept", r.user.username)
+    E.aud(f"{i.code}: playbook switched to {C.PB[k]['t']}", target=i.code)
+    return {"flash": f"Playbook: {C.PB[k]['t']}", "redirect": reverse("ir") + f"?i={i.code}"}
+
 
 def a_inote(r, d):
     i = _inc(d)
