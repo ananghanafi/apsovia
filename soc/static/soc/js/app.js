@@ -44,7 +44,7 @@
   }
   function busy() {
     var a = document.activeElement;
-    return (a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName) && a.type !== "checkbox") || isOpen("#np") || isOpen(".fly");
+    return (a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName) && a.type !== "checkbox") || isOpen("#np") || isOpen(".fly") || !!$(".fbar .pop:not([hidden])");
   }
   var refreshing = false;
   function refreshMain(force) {
@@ -393,6 +393,7 @@
     if (["dashboard", "engine"].indexOf(document.body.dataset.tab) >= 0) return;
     $$("#v .tbl > table").forEach(function (tb, idx) {
       var wrap = tb.parentNode, nx = wrap.nextElementSibling;
+      if (wrap.hasAttribute("data-nopage")) return;  /* short tables that always show every row */
       if (nx && nx.classList.contains("pgx") && nx.hasAttribute("data-server")) { placeRows(nx, wrap, idx); return; }
       var rows = Array.prototype.filter.call(tb.rows, function (r) { return !r.querySelector("th"); });
       if (nx && nx.classList.contains("pgx")) nx.parentNode.removeChild(nx);
@@ -435,12 +436,170 @@
     });
   }
 
+  /* ---------------- compact table toolbar: Search · Filters ▾ · Rows · Download ▾ (Security Events, Security Alerts) ---------------- */
+  function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+  function pad(n) { return (n < 10 ? "0" : "") + n; }
+  function dval(d) { return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); }
+  function tval(d) { return pad(d.getHours()) + ":" + pad(d.getMinutes()); }
+  function stamp(d) { return "" + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + "-" + pad(d.getHours()) + pad(d.getMinutes()); }
+  function tzLabel() {
+    var o = -new Date().getTimezoneOffset(), h = Math.floor(Math.abs(o) / 60), m = Math.abs(o) % 60;
+    return "Local time (UTC" + (o < 0 ? "-" : "+") + h + (m ? ":" + pad(m) : "") + ")";
+  }
+  function fbar(box) {
+    if (box._fb) return; box._fb = 1;
+    var kind = box.dataset.kind, chips = box.nextElementSibling;
+    var fbtn = $(".fbtn", box), fpop = $(".fpop", box), dbtn = $(".dbtn", box), dpop = $(".dpop", box);
+    var sels = $$(".fpop select[name]", box);
+    function fire() { box.dispatchEvent(new Event("input", { bubbles: true })); }
+    function close(p, b) { p.hidden = true; b.setAttribute("aria-expanded", "false"); }
+    function open(p, b) { close(fpop, fbtn); close(dpop, dbtn); p.hidden = false; b.setAttribute("aria-expanded", "true"); }
+    function render() {
+      var on = sels.filter(function (s) { return s.value; });
+      var n = $(".fbn", box); n.textContent = on.length; n.hidden = !on.length;
+      fbtn.classList.toggle("on", !!on.length);
+      chips.hidden = !on.length;
+      chips.innerHTML = on.map(function (s) {
+        var lbl = s.parentNode.firstChild.textContent.trim(), txt = s.options[s.selectedIndex].text;
+        return '<span class="fchip">' + esc(lbl) + ": <b>" + esc(txt) + '</b><button type="button" data-clr="' + esc(s.name) + '" aria-label="Remove ' + esc(lbl) + ' filter">×</button></span>';
+      }).join("") + (on.length ? '<button type="button" class="fclr" data-clr="*">Clear all</button>' : "");
+    }
+    chips.addEventListener("click", function (e) {
+      var b = e.target.closest("[data-clr]"); if (!b) return;
+      sels.forEach(function (s) { if (b.dataset.clr === "*" || s.name === b.dataset.clr) s.value = ""; });
+      render(); fire();
+    });
+    fbtn.onclick = function () { if (fpop.hidden) open(fpop, fbtn); else close(fpop, fbtn); };
+    fpop.addEventListener("click", function (e) {
+      var x = e.target.closest("[data-fx]"); if (!x) return;
+      if (x.dataset.fx === "reset") { sels.forEach(function (s) { s.value = ""; }); render(); fire(); }
+      else close(fpop, fbtn);
+    });
+    sels.forEach(function (s) { s.addEventListener("change", render); });
+
+    /* download panel */
+    var st = { q: "24h", fmt: "csv", scope: "cur" }, estT;
+    var noun = kind === "events" ? "events" : "alerts";
+    function range() {
+      if (st.q !== "custom") {
+        var b = new Date(), h = { "1h": 1, "24h": 24, "7d": 168 }[st.q];
+        return { a: new Date(b - h * 3600e3), b: b };
+      }
+      var v = function (k) { return $("[data-d=" + k + "]", dpop).value; };
+      var a = v("fd") && v("ft") ? new Date(v("fd") + "T" + v("ft")) : null, b = v("td") && v("tt") ? new Date(v("td") + "T" + v("tt")) : null;
+      return { a: a, b: b };
+    }
+    function check(r) {
+      if (!r.a || !r.b || isNaN(r.a) || isNaN(r.b)) return "Fill in the start and end date and time.";
+      if (r.a >= r.b) return "The start must be before the end.";
+      if (r.b - r.a > 31 * 864e5) return "Choose a range up to 31 days.";
+      return "";
+    }
+    function params(r, extra) {
+      var q = st.scope === "cur" ? new URLSearchParams(location.search) : new URLSearchParams();
+      ["page", "sel", "per", "partial"].forEach(function (k) { q.delete(k); });
+      if (st.scope === "cur") $$("input[name],select[name]", box).forEach(function (i) { if (i.name !== "per") { if (i.value) q.set(i.name, i.value); else q.delete(i.name); } });
+      q.set("from", Math.floor(r.a / 1000)); q.set("to", Math.floor(r.b / 1000)); q.set("scope", st.scope); q.set("fmt", st.fmt);
+      Object.keys(extra || {}).forEach(function (k) { q.set(k, extra[k]); });
+      return box.dataset.export + "?" + q.toString();
+    }
+    function estimate() {
+      var r = range(), err = check(r), e = $(".derr", dpop), c = $(".dcnt", dpop);
+      e.textContent = err; e.hidden = !err; $(".dgo", dpop).disabled = !!err;
+      if (err) { c.textContent = ""; return; }
+      c.textContent = "Counting…"; clearTimeout(estT);
+      estT = setTimeout(function () {
+        fetch(params(r, { count: 1 }), { credentials: "same-origin" }).then(function (x) { return x.json(); }).then(function (j) {
+          c.textContent = j.err ? "" : "~" + (j.n || 0).toLocaleString("en-US") + " rows";
+        }).catch(function () { c.textContent = ""; });
+      }, 200);
+    }
+    function drawD() {
+      var now = new Date(), a = new Date(now - 3600e3);
+      dpop.innerHTML = '<h3>Download ' + noun + '</h3><div class="dl">Quick range</div><div class="pills" role="group" aria-label="Quick range">' +
+        [["1h", "1 hour"], ["24h", "24 hours"], ["7d", "7 days"], ["custom", "Custom"]].map(function (p) {
+          return '<button type="button" class="pill' + (st.q === p[0] ? " on" : "") + '" data-q="' + p[0] + '" aria-pressed="' + (st.q === p[0]) + '">' + p[1] + "</button>";
+        }).join("") + "</div>" +
+        (st.q === "custom" ? '<div class="pg2"><label>From date<input type="date" data-d="fd" value="' + dval(a) + '"></label><label>Time<input type="time" data-d="ft" value="' + tval(a) +
+          '"></label><label>To date<input type="date" data-d="td" value="' + dval(now) + '"></label><label>Time<input type="time" data-d="tt" value="' + tval(now) + '"></label></div>' : "") +
+        '<p class="dtz">' + tzLabel() + '</p><div class="pg2"><label>Format<select data-d="fmt"><option value="csv">CSV</option><option value="json"' + (st.fmt === "json" ? " selected" : "") +
+        '>JSON</option></select></label><label>Scope<select data-d="scope"><option value="cur">Current filters</option><option value="all"' + (st.scope === "all" ? " selected" : "") +
+        '>All</option></select></label></div><p class="derr" role="alert" hidden></p><div class="pft"><span class="dcnt"></span><button type="button" class="btn" data-dx="cancel">Cancel</button><button type="button" class="btn dgo" data-dx="go">Download</button></div>';
+      estimate();
+    }
+    /* the panel's own fields must not trigger the table filter */
+    dpop.addEventListener("input", function (e) { e.stopPropagation(); var d = e.target.dataset.d; if (d === "fmt" || d === "scope") st[d] = e.target.value; estimate(); });
+    dpop.addEventListener("click", function (e) {
+      var p = e.target.closest("[data-q]"); if (p) { st.q = p.dataset.q; drawD(); return; }
+      var x = e.target.closest("[data-dx]"); if (!x) return;
+      if (x.dataset.dx === "cancel") { close(dpop, dbtn); return; }
+      var r = range(); if (check(r)) return;
+      x.disabled = true;
+      fetch(params(r), { credentials: "same-origin" }).then(function (y) { return y.json(); }).then(function (j) {
+        x.disabled = false;
+        if (j.err) { var er = $(".derr", dpop); er.textContent = j.err; er.hidden = false; return; }
+        if (!j.n) { flash("No " + noun + " in this range"); return; }
+        var cols = Object.keys(j.rows[0]), body, type;
+        if (st.fmt === "json") { body = JSON.stringify(j.rows, null, 2); type = "application/json"; }
+        else {
+          var cell = function (v) { v = v == null ? "" : String(v); if (/^[=+\-@\t\r]/.test(v)) v = "'" + v; return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+          body = "﻿" + [cols.map(cell).join(",")].concat(j.rows.map(function (o) { return cols.map(function (c) { return cell(o[c]); }).join(","); })).join("\r\n");
+          type = "text/csv;charset=utf-8";
+        }
+        var href = URL.createObjectURL(new Blob([body], { type: type })), an = document.createElement("a");
+        an.href = href; an.download = "apsovia-security-" + noun + "_" + stamp(r.a) + "_to_" + stamp(r.b) + "." + st.fmt;
+        document.body.appendChild(an); an.click(); document.body.removeChild(an);
+        setTimeout(function () { URL.revokeObjectURL(href); }, 1000);
+        flash("Download ready: " + j.n.toLocaleString("en-US") + " rows"); close(dpop, dbtn);
+      }).catch(function () { x.disabled = false; flash("Download failed, try again"); });
+    });
+    dbtn.onclick = function () { if (dpop.hidden) { open(dpop, dbtn); drawD(); } else close(dpop, dbtn); };
+    document.addEventListener("click", function (e) {
+      if (!box.isConnected) return;
+      if (!fpop.hidden && !e.target.closest(".fpop") && !fbtn.contains(e.target)) close(fpop, fbtn);
+      if (!dpop.hidden && !e.target.closest(".dpop") && !dbtn.contains(e.target)) close(dpop, dbtn);
+    });
+    document.addEventListener("keydown", function (e) { if (e.key === "Escape" && box.isConnected) { close(fpop, fbtn); close(dpop, dbtn); } });
+    render();
+  }
+
+  /* ---------------- sidebar menu search: type to filter, Enter opens the first match, "/" focuses ---------------- */
+  (function () {
+    var q = $("#nsq"); if (!q) return;
+    function items() { return $$("#nav > button, #nav > .fw"); }
+    function run() {
+      var v = q.value.trim().toLowerCase(), first = null;
+      items().forEach(function (el) {
+        var b = el.matches("button") ? el : el.querySelector("button");
+        var txt = ((b.dataset.tip || "") + " " + (b.dataset.kw || "")).toLowerCase();
+        var hit = !v || txt.indexOf(v) >= 0;
+        el.hidden = !hit; b.classList.toggle("nhit", !!v && hit && !first);
+        if (v && hit && !first) first = b;
+      });
+      $$("#nav > .ng").forEach(function (g) {
+        var n = g.nextElementSibling, any = false;
+        while (n && !n.classList.contains("ng")) { if (!n.hidden) any = true; n = n.nextElementSibling; }
+        g.hidden = !!v && !any;
+      });
+      $("#nsx").hidden = !v || !!first;
+      return first;
+    }
+    q.addEventListener("input", run);
+    q.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") { var f = run(); if (f) { e.preventDefault(); f.click(); } }
+      if (e.key === "Escape") { q.value = ""; run(); q.blur(); }
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "/" && !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || "") && !document.documentElement.classList.contains("sb-c")) { e.preventDefault(); q.focus(); }
+    });
+  })();
+
   function initPage() {
     pageTables();
     reopenBar();
     markOpenAlert();
     lockDenied();
-    bindFilters(); bindDlp(); if (enc) drawEnc(null); second();
+    $$(".fbar").forEach(fbar); bindFilters(); bindDlp(); if (enc) drawEnc(null); second();
     if (location.hash && !initPage.done) { var t = document.querySelector(location.hash); if (t) t.scrollIntoView({ block: "start" }); }
     initPage.done = true;
   }

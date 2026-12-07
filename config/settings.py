@@ -161,11 +161,9 @@ LOGIN_REDIRECT_URL = 'dashboard'
 LOGIN_MAX_ATTEMPTS = int(os.getenv('LOGIN_MAX_ATTEMPTS', '5'))
 LOGIN_LOCK_MINUTES = int(os.getenv('LOGIN_LOCK_MINUTES', '15'))
 
-# Demo mode: the simulated traffic generator exists only when this is on.
-# Off unless enabled in .env (or running locally with DJANGO_DEBUG=1 / the test suite).
-# Tests always start in demo mode (they seed demo data); tests of production behaviour override it explicitly.
-# The .env value must not leak into the test run.
-DEMO_MODE = True if TESTING else os.getenv('DEMO_MODE', '1' if DEBUG else '0') == '1'
+# Demo data and the traffic simulator exist only for the automated tests. No .env value can turn them on,
+# so a server never mixes simulated events with real ones.
+DEMO_MODE = TESTING
 
 # Encryption key for MFA secrets (soc.crypto). Comma-separate several keys to rotate.
 MFA_ENCRYPTION_KEY = os.getenv('MFA_ENCRYPTION_KEY', '')

@@ -146,8 +146,7 @@ TECH = {"scanner": "T1595 Active Scanning", "botnet": "T1583.005 Botnet", "c2": 
         "malware-host": "T1608.001 Upload Malware", "credential-stuffing": "T1110.004 Credential Stuffing"}
 TAGS = list(TECH)
 CTRY = ["Russia", "China", "United States", "Brazil", "India", "Vietnam", "Germany", "Iran"]
-CC_NAME = {"RU": "Russia", "CN": "China", "US": "United States", "BR": "Brazil", "IN": "India",
-           "VN": "Vietnam", "IR": "Iran", "DE": "Germany", "ID": "Indonesia", "XX": "Unknown"}
+from soc.countries import COUNTRIES as CC_NAME  # noqa: E402  full ISO 3166 names (SG -> Singapore)
 CVEP = [["CVE-2024-6387", "OpenSSH regreSSHion", 8.1, "vpn-edge-01", 0], ["CVE-2023-44487", "HTTP/2 Rapid Reset", 7.5, "web-prod-01", 1],
         ["CVE-2023-38831", "WinRAR code execution", 7.8, "hr-laptop-17", 1], ["CVE-2024-21762", "Fortinet FortiOS SSL-VPN", 9.8, "vpn-edge-01", 1]]
 

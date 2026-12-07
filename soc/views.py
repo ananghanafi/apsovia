@@ -327,35 +327,57 @@ def flow(request):
 
 
 # ====================================================================== security events
-def events(request):
-    n = timezone.now()
-    q, src, sv = request.GET.get("eq", ""), request.GET.get("es", ""), request.GET.get("et", "")
-    qs = SecurityEvent.objects.filter(t__lte=n)
+def _ev_qs(g, now):
+    """Security events filtered by the toolbar values in g (a QueryDict or dict). Returns (qs, f, rng)."""
+    q, src, sv = g.get("eq", ""), g.get("es", ""), g.get("et", "")
+    qs = SecurityEvent.objects.filter(t__lte=now)
     if src:
         qs = qs.filter(src=src)
     if sv:
         qs = qs.filter(sev=sv)
-    eb = request.GET.get("eb", "")
+    eb = g.get("eb", "")
     if eb in ("0", "1"):
         qs = qs.filter(blocked=eb == "1")
     else:
         eb = ""
-    cc = request.GET.get("cc", "").upper()[:2]
+    cc = g.get("cc", "").upper()[:2]
     if cc:
         qs = qs.filter(cc=cc)
-    ek = request.GET.get("ek", "")
+    ek = g.get("ek", "")
     if ek in KPI_Q:
         qs = qs.filter(KPI_Q[ek])
+    else:
+        ek = ""
     rng = None
     try:
-        a, b = (datetime.fromtimestamp(int(request.GET[x]), tz=timezone.get_current_timezone()) for x in ("t0", "t1"))
+        a, b = (datetime.fromtimestamp(int(g[x]), tz=timezone.get_current_timezone()) for x in ("t0", "t1"))
         qs = qs.filter(t__gte=a, t__lt=b)
         rng = f"{timezone.localtime(a):%a %d/%m %H:%M} – {timezone.localtime(b):%H:%M}"
     except (KeyError, ValueError, OverflowError, OSError):
         pass
     if q:
         qs = qs.filter(Q(msg__icontains=q) | Q(ip__icontains=q) | Q(user__icontains=q) | Q(host__icontains=q) | Q(ev__icontains=q))
-    rows = list(qs[:30])
+    return qs, dict(eq=q, es=src, et=sv, eb=eb, cc=cc, ek=ek), rng
+
+
+EV_PER = (5, 10, 30, 50)
+
+
+def _per(g, choices, default=10):
+    try:
+        n = int(g.get("per", default))
+    except ValueError:
+        n = default
+    return n if n in choices else default
+
+
+def events(request):
+    n = timezone.now()
+    qs, f, rng = _ev_qs(request.GET, n)
+    q, src, sv, eb, cc, ek = f["eq"], f["es"], f["et"], f["eb"], f["cc"], f["ek"]
+    per = _per(request.GET, EV_PER)
+    pg = Paginator(qs, per).get_page(request.GET.get("page"))
+    rows = list(pg)
     linked = {}
     for a in Alert.objects.exclude(ev_ids=[]).only("code", "rule", "ev_ids")[:400]:
         for i in a.ev_ids:
@@ -371,7 +393,7 @@ def events(request):
     total, denied = _cached("ev:totals", _ttl(), lambda: (SecurityEvent.objects.filter(t__lte=n).count(),
                                                           SecurityEvent.objects.filter(blocked=True).count()))
     filtered = any((src, sv, eb, cc, ek in KPI_Q, rng, q))
-    ctx = dict(rows=rows, shown=qs.count() if filtered else total, total=total, srcs=srcs, eq=q, es=src, et=sv, ek=ek, rng=rng, cc=cc, cc_name=C.CC_NAME.get(cc, cc), ccs=ccs, eb=eb, kpi_names=KPI_NAME.items(),
+    ctx = dict(rows=rows, page_obj=pg, qs_base=_qs(request, drop=["page"]), per=per, per_choices=EV_PER, shown=pg.paginator.count if filtered else total, total=total, srcs=srcs, eq=q, es=src, et=sv, ek=ek, rng=rng, cc=cc, cc_name=C.CC_NAME.get(cc, cc), ccs=ccs, eb=eb, kpi_names=KPI_NAME.items(),
                chart=CH.line_chart(b, [["v", "Event", "--ac"]], [f"{(i - 29) * 10}s" for i in range(30)], 6),
                e60=SecurityEvent.objects.filter(t__gt=n - timedelta(minutes=1), t__lte=n).count(),
                linked=len(linked), denied=denied)
@@ -412,8 +434,9 @@ def threat(request):
 
 
 # ====================================================================== alerts
-def alerts(request):
-    fq, fs, ft = request.GET.get("fq", ""), request.GET.get("fs", ""), request.GET.get("ft", "")
+def _al_qs(g):
+    """Alerts filtered by the toolbar values in g. Returns (qs, f, arng)."""
+    fq, fs, ft = g.get("fq", ""), g.get("fs", ""), g.get("ft", "")
     qs = Alert.objects.select_related("incident")
     if fs:
         qs = qs.filter(severity=fs)
@@ -421,15 +444,15 @@ def alerts(request):
         qs = qs.filter(status=ft)
     arng = None
     try:
-        a0, a1 = (datetime.fromtimestamp(int(request.GET[x]), tz=timezone.get_current_timezone()) for x in ("t0", "t1"))
+        a0, a1 = (datetime.fromtimestamp(int(g[x]), tz=timezone.get_current_timezone()) for x in ("t0", "t1"))
         qs = qs.filter(t__gte=a0, t__lt=a1)
         arng = f"{timezone.localtime(a0):%a %d/%m %H:%M} – {timezone.localtime(a1):%H:%M}"
     except (KeyError, ValueError, OverflowError, OSError):
         pass
-    fta = request.GET.get("fta", "")
+    fta = g.get("fta", "")
     if fta:
         qs = qs.filter(tactic=fta)
-    fh = request.GET.get("fh", "")
+    fh = g.get("fh", "")
     if fh.isdigit() and 0 < int(fh) <= 24 * 30:
         qs = qs.filter(t__gte=timezone.now() - timedelta(hours=int(fh)))
     else:
@@ -437,7 +460,13 @@ def alerts(request):
     if fq:
         qs = qs.filter(Q(code__icontains=fq) | Q(title__icontains=fq) | Q(severity__icontains=fq) | Q(tactic__icontains=fq) |
                        Q(technique__icontains=fq) | Q(ip__icontains=fq) | Q(asset__icontains=fq) | Q(rule__icontains=fq))
-    pg = _paged(request, qs)
+    return qs, dict(fq=fq, fs=fs, ft=ft, fta=fta, fh=fh), arng
+
+
+def alerts(request):
+    qs, f, arng = _al_qs(request.GET)
+    fq, fs, ft, fta, fh = f["fq"], f["fs"], f["ft"], f["fta"], f["fh"]
+    pg = Paginator(qs, _per(request.GET, EV_PER)).get_page(request.GET.get("page"))
     sel = request.GET.get("sel")
     a = Alert.objects.filter(code=sel).select_related("incident").first() if sel else None
     det = None
@@ -448,10 +477,50 @@ def alerts(request):
                "rv": sum(1 for x in ra if x.status == "Verified"), "ev3": ", ".join(a.ev_ids[:3]) + ("…" if a.evn > 3 else "")}
     ctx = dict(page_obj=pg, total=Alert.objects.count(), shown=pg.paginator.count, fq=fq, fs=fs, ft=ft, fh=fh, arng=arng, fta=fta,
                tactics=sorted(Alert.objects.order_by().values_list("tactic", flat=True).distinct()), det=det, sel=sel,
-               sevs=["Critical", "High", "Medium", "Low"], statuses=Alert.STATUSES, qs_base=_qs(request, drop=["page"]))
+               sevs=["Critical", "High", "Medium", "Low"], statuses=Alert.STATUSES, per_choices=EV_PER, per=pg.paginator.per_page, qs_base=_qs(request, drop=["page"]))
     if request.GET.get("partial"):
         return render(request, "soc/components/alert_block.html", ctx)
     return page(request, "alerts", **ctx)
+
+
+EXPORT_MAX_DAYS, EXPORT_MAX_ROWS = 31, 100_000
+
+
+def stream_export(request, kind):
+    """Rows of Security Events or Alerts in a date-time range, as JSON for the Download panel (the browser builds the
+    CSV/JSON file). ?count=1 returns only the row count for the estimate. Scope 'cur' keeps the page's filters."""
+    from django.http import JsonResponse
+    g = request.GET
+    try:
+        a, b = (datetime.fromtimestamp(int(g[x]), tz=timezone.get_current_timezone()) for x in ("from", "to"))
+    except (KeyError, ValueError, OverflowError, OSError):
+        return JsonResponse({"err": "Choose the start and end date."}, status=400)
+    if a >= b:
+        return JsonResponse({"err": "The start must be before the end."}, status=400)
+    if b - a > timedelta(days=EXPORT_MAX_DAYS):
+        return JsonResponse({"err": "Choose a range up to 31 days."}, status=400)
+    cur = g.get("scope") != "all"
+    flt = {k: v for k, v in g.items() if k not in ("t0", "t1")} if cur else {}
+    if kind == "events":
+        qs, f, _ = _ev_qs(flt, timezone.now())
+    else:
+        qs, f, _ = _al_qs(flt)
+    qs = qs.filter(t__gte=a, t__lt=b)
+    if g.get("count"):
+        return JsonResponse({"n": qs.count()})
+    rows = list(qs.order_by("-t")[:EXPORT_MAX_ROWS])
+    iso = lambda t: timezone.localtime(t).isoformat(timespec="seconds")  # noqa: E731
+    if kind == "events":
+        out = [{"Time": iso(e.t), "ID": e.code, "Source": e.src, "Type": e.ev, "Severity": e.sev, "IP": e.ip, "User": e.user,
+                "Country": e.cc, "Blocked": "yes" if e.blocked else "no", "Message": e.msg} for e in rows]
+    else:
+        out = [{"Time": iso(x.t), "ID": x.code, "Severity": x.severity, "Alert": x.title, "Tactic": x.tactic, "Technique": x.technique,
+                "Asset": x.asset, "IP": x.ip, "Status": x.status} for x in rows]
+    if out:
+        used = ", ".join(f"{k}={v}" for k, v in f.items() if v)
+        E.aud(f"Security {kind} downloaded ({len(out)} rows, {timezone.localtime(a):%d/%m/%Y %H:%M} – {timezone.localtime(b):%d/%m/%Y %H:%M}, "
+              f"{(g.get('fmt') or 'csv').upper()[:4]}, " + (f"filters: {used}" if cur and used else "all") + ")", target=f"security {kind}")
+    return JsonResponse({"n": len(out), "rows": out})
 
 
 PER_CHOICES = (5, 10, 25, 50)
@@ -632,7 +701,6 @@ def iam(request):
     for u in users:
         m = round((n - u.last_login).total_seconds() / 60)
         u.ago = f"{m} min" if m < 60 else f"{m // 60} h"
-    zq = request.session.get("ztq", {"u": "u2", "r": "Firewall", "l": "ok", "d": "ok"})
     perm = [{"role": r, "cells": [{"v": v, "c": "pw" if v == "RW" else "pr" if v == "R" else "pn"} for v in C.PERM[r]]} for r in C.ROLES]
     # real APSOVIA sign-in accounts
     from django.contrib.auth.models import User
@@ -653,35 +721,10 @@ def iam(request):
                 me=request.user.pk, new_acct=request.session.pop("new_acct", None),
                 resets=__import__("soc.models", fromlist=["PasswordResetRequest"]).PasswordResetRequest.objects.select_related("user"),
                 pending=__import__("soc.models", fromlist=["PendingPasswordReset"]).PendingPasswordReset.objects.select_related("user").order_by("ready_at"),
-                sess=UserSession.objects.select_related("user"), pol=pol, zq=zq, zres=request.session.get("ztres"),
+                sess=UserSession.objects.select_related("user"), pol=pol,
                 res=C.RES, perm=perm)
 
 
-def zt_eval(q):
-    u = SocUser.objects.get(uid=q["u"])
-    z = Setting.get("zt", {})
-    p = C.PERM[u.role][C.RES.index(q["r"])]
-    ex = q["r"] in u.excess
-    w = []
-    if u.status != "Active":
-        return {"d": "Deny", "w": ["Account suspended"]}
-    if p == "—" and not ex:
-        return {"d": "Deny", "w": [f"Role {u.role} has no access to {q['r']} (least privilege)"]}
-    if p == "—":
-        w.append("Access comes only from excess privileges, review required")
-    if z.get("dev") and q["d"] == "bad":
-        return {"d": "Deny", "w": ["Non-compliant device (without encryption or endpoint protection)"]}
-    if z.get("geo") and q["l"] == "risk":
-        return {"d": "Deny", "w": ["Location outside trusted countries"]}
-    need = (z.get("mfaAll") and not u.is_service) or (z.get("mfaAdm") and u.role == "Admin")
-    if need and u.mfa == "Inactive":
-        return {"d": "Step-up", "w": ["MFA required but not enrolled: direct to MFA enrollment"]}
-    w.insert(0, "Identity, device, and location verified")
-    w.append("Effective privileges: " + ("additional privileges" if p == "—" else p))
-    return {"d": "Allow", "w": w}
-
-
-# ====================================================================== firewall
 def fw(request):
     n = timezone.now()
     rules = list(FirewallRule.objects.all())
@@ -1534,13 +1577,6 @@ def a_pol(r, d):
     z[d["a"]] = not z.get(d["a"])
     Setting.put("zt", z)
     E.aud(f"Zero Trust Policy {d['a']}" + (" active" if z[d["a"]] else " disabled"))
-
-
-def a_zt(r, d):
-    q = {"u": d.get("ztu", "u2"), "r": d.get("ztr", "Firewall"), "l": d.get("ztl", "ok"), "d": d.get("ztd", "ok")}
-    res = zt_eval(q)
-    r.session["ztq"], r.session["ztres"] = q, res
-    E.aud(f"Access test {SocUser.objects.get(uid=q['u']).name} → {q['r']}: {res['d']}")
 
 
 def a_fwt(r, d):

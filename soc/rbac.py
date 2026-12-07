@@ -3,9 +3,9 @@ from soc import catalog as C
 
 # Page (URL name) -> resource from catalog.RES.
 PAGE_RES = {
-    "dashboard": "SIEM", "flow": "SIEM", "events": "SIEM", "engine": "SIEM", "siem": "SIEM", "threat": "SIEM",
+    "dashboard": "SIEM", "flow": "SIEM", "events": "SIEM", "events_export": "SIEM", "engine": "SIEM", "siem": "SIEM", "threat": "SIEM",
     "intel": "SIEM", "mitre": "SIEM", "sources": "SIEM", "assets": "SIEM", "assets_import": "SIEM", "assets_csv": "SIEM",
-    "alerts": "Alert", "cases": "Alert", "resp": "Alert", "verify": "Alert", "ir": "Alert", "notifications": "Alert",
+    "alerts": "Alert", "alerts_export": "Alert", "cases": "Alert", "resp": "Alert", "verify": "Alert", "ir": "Alert", "notifications": "Alert",
     "fw": "Firewall", "dlp": "DLP", "vuln": "Vuln", "vuln_import": "Vuln", "iam": "IAM",
     "risk": "Audit", "std": "Audit", "audit": "Audit", "audit_export": "Audit", "notifications_log": "Audit",
 }
@@ -20,7 +20,6 @@ _A = {
     ("Firewall", "W"): "blkip unb fwt ips ddon ddoff",
     ("Vuln", "W"): "patch scan scs vuln_add vuln_del asset_save asset_del asset_prot",
     ("IAM", "W"): "mfa revoke susp term pol acct_role acct_lead acct_susp acct_mfareset acct_pwreset acct_endall acct_end acct_new acct_del acct_reqdone acct_rs_cancel acct_rs_apply prot_save",
-    ("IAM", "R"): "zt",
     ("DLP", "W"): "dlpa dlpt rot",
     ("DLP", "R"): "dlpscan",
     ("SIEM", "W"): "rule sim rand sim_toggle src_add src_toggle src_token src_del",

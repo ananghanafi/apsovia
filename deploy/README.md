@@ -60,7 +60,7 @@ browser ──HTTPS──> nginx :443 ──http──> gunicorn 127.0.0.1:8000 
 - [ ] `.env` is `chmod 600` and owned by `apsovia`. Nothing in `/opt/apsovia` is writable by other users.
 - [ ] The backup folder is `chmod 700`, and a copy is kept off the server (another machine or storage).
 - [ ] Both encryption keys are in the password manager. Without them the backups cannot be restored (proven in the B5 restore drill).
-- [ ] `DEMO_MODE=0`; demo data emptied before real data arrives.
+- [ ] Database starts empty (there is no demo mode on a server; the simulator and demo data exist only in the automated tests).
 
 **System**
 - [ ] Automatic security updates for the OS (`unattended-upgrades`).
