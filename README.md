@@ -15,7 +15,7 @@ cp .env.example .env                  # isi kredensial PostgreSQL & secret key
 createdb apsovia
 .venv/bin/python manage.py migrate
 .venv/bin/python manage.py createcachetable   # tabel cache lockout login (apsovia_cache)
-.venv/bin/python manage.py seed_demo  # reference dataset + 7 days history, processed by the engine
+.venv/bin/python manage.py createsuperuser   # first account: counts as Admin + SOC Lead (see Roles below)
 .venv/bin/python manage.py runserver
 ```
 Open http://127.0.0.1:8000/. Tests: `.venv/bin/python manage.py test soc`.
@@ -66,9 +66,9 @@ python manage.py soc_accounts demo     # one account per role, prints new passwo
 
 ## Before connecting real log sources
 
-The header **Live** toggle runs a demo traffic simulator: `engine.tick(live=True)` creates fake events and random attacks every second.
-Disable or remove it before ingesting real data, so simulated alerts never mix with real ones.
-Do the same for the `seed_demo` data.
+A server never generates simulated traffic: the simulator and the demo dataset exist only inside the automated tests, and no `.env` setting turns them on.
+A database that was filled with demo data by an older version must be emptied before real logs arrive, so simulated alerts never mix with real ones:
+stop the engine, then run `python manage.py purge_demo` (dry run) and `python manage.py purge_demo --yes`.
 
 ## MFA and account administration (IAM & MFA)
 
@@ -109,8 +109,8 @@ python manage.py run_engine --once   # a single step
 
 The header shows **Engine running** or **Engine offline**. Browsers only poll `/api/tick/` for status and never run the engine.
 
-- `DEMO_MODE=1` makes the traffic simulator available. In that mode the header has a **Simulator** switch for Admins, and pages show "Demo data". With `DEMO_MODE=0`, no simulated traffic is generated, attack simulation is refused, and `seed_demo` refuses to run.
-- **Audit log.** Each entry records the actor, client IP and target. The log is append-only: the app refuses changes and a PostgreSQL trigger blocks UPDATE and DELETE. Only `seed_demo` (demo mode) may clear it, with TRUNCATE.
+- **No demo mode on a server.** `settings.DEMO_MODE` is true only while `manage.py test` runs; there is no `.env` switch. On a server no simulated traffic is generated, attack simulation is refused, and `seed_demo` refuses to run. The traffic simulator, its **Simulator** switch and the "Demo data" labels exist only in the tests.
+- **Audit log.** Each entry records the actor, client IP and target. The log is append-only: the app refuses changes and a PostgreSQL trigger blocks UPDATE and DELETE. Only `seed_demo` (which runs only inside the automated tests) may clear it, with TRUNCATE.
 - **Idle sign-out.** Users are signed out after `SESSION_IDLE_MINUTES` (default 30) without activity. Background polling does not count as activity.
 - **Lockout counters** live in the database cache table `apsovia_cache`, created with `python manage.py createcachetable`.
 - **MFA secrets** are encrypted at rest with `MFA_ENCRYPTION_KEY` from `.env`, using Fernet. Back up this key separately, for example in a password manager. Database backups do not contain it, and without it every MFA user needs an MFA reset.
@@ -126,7 +126,7 @@ The header shows **Engine running** or **Engine offline**. Browsers only poll `/
 ## Security additions (round 4)
 
 - **Engine lock.** The engine checks every step that it still holds its PostgreSQL advisory lock. If the database connection drops, it logs the loss, takes the lock back or waits for another engine, and never keeps working without the lock.
-- **No simulated data outside demo mode.** With `DEMO_MODE=0`, DDoS mitigation and vulnerability scans are refused, and a scan left running from demo mode stops without inventing findings.
+- **No simulated data outside the tests.** On a server, DDoS mitigation and vulnerability scans are refused, and a scan left running from an older demo database stops without inventing findings.
 - **Failed sign-ins in the audit log.** Wrong passwords, wrong MFA or backup codes, invalid reset codes, account lockouts and IP blocks are all recorded, with the IP. Passwords are never logged.
 - **Per-IP limit.** At most `LOGIN_IP_MAX_ATTEMPTS` (default 20) failed attempts are allowed per IP within `LOGIN_IP_WINDOW_MINUTES` (default 15), across all usernames. The limit covers sign-in, MFA and password reset, and blocks password spraying. Behind a reverse proxy, client IPs must come from the proxy (see "Before connecting real log sources").
 
@@ -139,7 +139,7 @@ The header shows **Engine running** or **Engine offline**. Browsers only poll `/
 
 APSOVIA emails `NOTIFY_CRITICAL_EMAILS` when the detection engine confirms a **Critical** incident from **real, ingested log data**. The code is in `soc/notify.py`.
 
-- **Origin tracking.** Every event, alert and incident has an `origin`: `simulated` (simulator, `seed_demo`, demo attacks) or `ingested` (a real log source). An alert counts as `ingested` only when all of its evidence events are. Only ingested Critical incidents notify. Nothing in APSOVIA produces `ingested` events yet, so **no email is sent until a real log ingest pipeline exists**.
+- **Origin tracking.** Every event, alert and incident has an `origin`: `simulated` (simulator, `seed_demo`, demo attacks) or `ingested` (a real log source). An alert counts as `ingested` only when all of its evidence events are. Only ingested Critical incidents notify, so **email is sent only for real logs**: from a registered log source (HTTP, syslog or `ingest_file`, see `docs/INGEST.md`) and with SMTP configured in `.env`.
 - **Triggers.** The engine triggers an email when it creates a Critical incident, raises a correlated incident to Critical, or raises an alert linked to an incident to Critical. Incidents created by analysts and severities changed by hand never notify. High, Medium, Low and Informational never notify.
 - **Deduplication.** Each email has a unique key `email:critical:<incident>`, so an incident produces at most one email.
 - **Content.** Every field comes from PostgreSQL at the time of detection: Incident ID, attack type, source and destination IP, detection time, rule, affected asset, description, evidence and recommended actions. When the log source does not provide a destination IP, the email says so.
