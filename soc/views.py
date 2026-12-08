@@ -361,6 +361,7 @@ def _ev_qs(g, now):
 
 
 EV_PER = (5, 10, 30, 50)
+LOG_DELAY_MIN = 15  # a log source silent this long is shown as delayed
 
 
 def _per(g, choices, default=10):
@@ -390,10 +391,27 @@ def events(request):
         sorted(SecurityEvent.objects.order_by().values_list("src", flat=True).distinct()),
         list(SecurityEvent.objects.order_by().exclude(cc="").values_list("cc", flat=True).distinct())))
     ccs = sorted(((c, C.CC_NAME.get(c, c)) for c in cc_codes), key=lambda x: x[1])
+    # Log Sources card: events per source in the last 24 h, top 5; a source is "delayed" when silent for 15 min
+    def _src_stats():
+        from django.db.models import Max
+        from django.db.models.functions import Coalesce
+        # name of the registered log source (e.g. "FortiGate-HQ") when the event came in through one, else its category
+        rows = list(SecurityEvent.objects.filter(t__lte=n).order_by().annotate(sname=Coalesce("source__name", "src")).values("sname")
+                    .annotate(c=Count("id", filter=Q(t__gt=n - timedelta(hours=24))), last=Max("t")))
+        for x in rows:
+            x["src"] = x.pop("sname")
+        rows.sort(key=lambda x: (-x["c"], x["src"]))
+        return rows
+    src_rows = _cached("ev:srcstat", _ttl(), _src_stats)
+    top = max([x["c"] for x in src_rows] + [1])
+    for x in src_rows:
+        x["pct"] = round(x["c"] / top * 100)
+        x["late"] = x["last"] < n - timedelta(minutes=LOG_DELAY_MIN)
+    lsrc = {"rows": src_rows[:5], "n": len(src_rows), "late": sum(1 for x in src_rows if x["late"]), "more": max(0, len(src_rows) - 5)}
     total, denied = _cached("ev:totals", _ttl(), lambda: (SecurityEvent.objects.filter(t__lte=n).count(),
                                                           SecurityEvent.objects.filter(blocked=True).count()))
     filtered = any((src, sv, eb, cc, ek in KPI_Q, rng, q))
-    ctx = dict(rows=rows, page_obj=pg, qs_base=_qs(request, drop=["page"]), per=per, per_choices=EV_PER, shown=pg.paginator.count if filtered else total, total=total, srcs=srcs, eq=q, es=src, et=sv, ek=ek, rng=rng, cc=cc, cc_name=C.CC_NAME.get(cc, cc), ccs=ccs, eb=eb, kpi_names=KPI_NAME.items(),
+    ctx = dict(lsrc=lsrc, rows=rows, page_obj=pg, qs_base=_qs(request, drop=["page"]), per=per, per_choices=EV_PER, shown=pg.paginator.count if filtered else total, total=total, srcs=srcs, eq=q, es=src, et=sv, ek=ek, rng=rng, cc=cc, cc_name=C.CC_NAME.get(cc, cc), ccs=ccs, eb=eb, kpi_names=KPI_NAME.items(),
                chart=CH.line_chart(b, [["v", "Event", "--ac"]], [f"{(i - 29) * 10}s" for i in range(30)], 6),
                e60=SecurityEvent.objects.filter(t__gt=n - timedelta(minutes=1), t__lte=n).count(),
                linked=len(linked), denied=denied)

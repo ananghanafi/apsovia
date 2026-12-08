@@ -46,3 +46,16 @@ class Export(Base):
         self.assertEqual(self.get("/events/export/", **{"from": now, "to": now - 5}).status_code, 400)
         self.assertIn("31 days", self.get("/events/export/", **{"from": now - 40 * 86400, "to": now}).json()["err"])
         self.assertEqual(self.get("/events/export/", **{"from": now - 30, "to": now - 20}).json()["n"], 0)
+
+
+@override_settings(DEMO_MODE=False)
+class LogSourcesCard(Base):
+    def test_card_uses_registered_source_name_and_flags_delay(self):
+        from soc.models import IngestSource
+        n = timezone.now()
+        fg = IngestSource.objects.create(name="FortiGate-HQ")
+        SecurityEvent.objects.create(code="EV-F1", t=n, src="Firewall", ev="fw_deny", sev="low", ip="203.0.113.9", msg="x", source=fg)
+        SecurityEvent.objects.create(code="EV-A1", t=n - timezone.timedelta(hours=2), src="AD", ev="login_failed", sev="low", ip="203.0.113.9", msg="y")
+        r = self.c["Analyst"].get("/events/")
+        self.assertContains(r, "FortiGate-HQ")
+        self.assertContains(r, "2 sources · 1 delayed")

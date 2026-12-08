@@ -1,1 +1,1 @@
-{% load soc %}<div class="tbl"><table><tr><th>Severity</th><th>Conditions</th></tr>{% for l in levels %}<tr{% if l == hi %} class="sel"{% endif %}><td>{{ l|sev }}{% if l == hi %} <span class="note">current</span>{% endif %}</td><td>{{ M.sv|get:l }}</td></tr>{% endfor %}</table></div>
+{% load soc %}<div class="tbl" data-nopage><table><tr><th>Severity</th><th>Conditions</th></tr>{% for l in levels %}<tr{% if l == hi %} class="sel"{% endif %}><td>{{ l|sev }}{% if l == hi %} <span class="note">current</span>{% endif %}</td><td>{{ M.sv|get:l }}</td></tr>{% endfor %}</table></div>
